@@ -130,7 +130,8 @@ def aerodynamics(areas, coupling, source, junction):
     [frames, sections+1] (jet speed over sound speed, per area).
     """
     lung, glottis = 2*source[..., 0].sigmoid(), .5*source[..., 1].sigmoid() + 1e-6
-    areas, coupling = (areas-.001).clamp_min(0) + 1e-6, (coupling-.001).clamp_min(0) + 1e-6
+    # Shut is 1e-6 cm² at 0.1 mm², and less below it in proportion: a clamp would leave no gradient to open a shut port.
+    areas, coupling = (torch.where(a > .001, a - .001 + 1e-6, 1e-3*a.clamp_min(0)) + 1e-9 for a in (areas, coupling))
     narrowest = lambda a: a.pow(-4).sum(-1).pow(-.25)
     mouth = narrowest(areas[..., junction:])
     up, out = (glottis.pow(-2) + narrowest(areas[..., :junction]).pow(-2)).rsqrt(), mouth + coupling

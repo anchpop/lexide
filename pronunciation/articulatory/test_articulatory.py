@@ -231,6 +231,14 @@ class Tests(unittest.TestCase):
         self.assertGreater(float(noise[40]), 50*float(noise[45]))
         # An open port keeps the air moving and the murmur going.
         self.assertGreater(float(flow(closing, port=.3)[0][35]), .9*float(voice[19]))
+        # A shut port behind a sealed mouth still feels the voice. (A small leak first hastens the pressure behind it, so
+        # voicing dips before it grows: only the gradient's existence is asserted.)
+        port = torch.full((60,), 1e-6, requires_grad=True)
+        areas = torch.full((60, 40), 3.)
+        areas[:, 30] = closing
+        source = torch.stack((torch.zeros(60), torch.full((60,), .06/.5).logit()), -1)
+        aerodynamics(areas, port, source, 16)[0][35].backward()
+        self.assertNotEqual(float(port.grad[35]), 0)
         # With the folds apart, a narrowing hisses more and more, until it shuts.
         steady = [float(flow(torch.full((60,), area), glottis=.3)[1][-1]) for area in (3., 1., .5, .3, .2, .001)]
         self.assertEqual(steady[:5], sorted(steady[:5]))
