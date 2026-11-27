@@ -29,9 +29,17 @@ Two ways to drive the mouth:
   colour, smoothness and effort (rest-posture) priors.
 - `mri_tract.py`: tract gaps and section lengths measured straight from MRI
   outlines along gridlines, for the tube solver, with no Maeda fit in between.
-- `objective.py`: audio losses. `evaluate.py`: phone edit distance between our
-  small phonetizer's free decode of the resynthesis and of the original. This
-  is the metric throughout. It is never a training loss.
+- `prior.py`: a movement prior. A small denoiser trained on real articulator
+  trajectories; `fit.py` charges a fit for how far it sits from its denoised
+  self. Trained weights stay in `out/`.
+- `fit.py`: the direct fit, with two mouths. `Mouth` is a low-dimensional
+  space of real mouths as `mri_tract.py` measures them, with the prior in
+  that space; the space is built in `out/mouth/` and stays there. `Maeda`
+  is the older one.
+- `objective.py`: audio losses, on STFT bins and on band levels.
+  `evaluate.py`: phone edit distance between our small phonetizer's free
+  decode of the resynthesis and of the original. This is the metric
+  throughout. It is never a training loss.
 - `prepare.py`: Chirp3-HD English TTS clips with CTC alignment and Praat F0
   (`ablation` = 10 dev clips, `corpus` = 2017 train + 20 held-out
   unseen-sentence clips).
@@ -44,7 +52,9 @@ Two ways to drive the mouth:
 export LEXIDE_DATA_VENV=~/.venv-articulatory LD_LIBRARY_PATH=/run/opengl-driver/lib
 cd /data/coding/lexide/pronunciation
 scripts/py-linux.sh articulatory/prepare.py ablation   # or: corpus
-scripts/py-linux.sh articulatory/fit.py                # direct fits → out/fit
+scripts/py-linux.sh articulatory/fit.py                # direct fits → out/fit (Maeda, no prior)
+scripts/py-linux.sh articulatory/fit.py articulatory/out/mouth/mouth-16.pt  # … in the MRI mouth space, with its prior
+scripts/py-linux.sh articulatory/fit.py articulatory/out/prior/prior.pt    # … Maeda with the movement prior
 scripts/py-linux.sh articulatory/train.py              # network → out/network-anatomy
 scripts/py-linux.sh articulatory/render.py out/network-anatomy/epoch-19/<stem>-fit.npz
 scripts/py-linux.sh articulatory/test_articulatory.py
@@ -277,19 +287,174 @@ The MRI-derived mouth space pays about what Maeda does.
   checkpoints keep their mouths; their source heads were reset
   (`out/aero/migrate.py`), so their audio means nothing until then.
 
+## A prior for how mouths move (Nov 2026)
+
+`prior.py` learns what real movement looks like and `fit.py` can hold a fit
+to it. The data are the USC rtMRI outlines of 14 speakers (two more held
+out), followed frame by frame with Maeda's controls in the palate-anchored
+frame, so the prior lives in the space the fit, the renderer and the EMA
+benchmark already use. A denoiser over 0.6 s of six factors and the velum is
+trained on them, each speaker centred on their own mean posture. In a fit,
+the penalty is the distance between the controls and their denoised version
+at a random noise level, the speaker's mean posture is a free offset, and
+the larynx (which the outlines do not show) is held near one height. No
+phone or audio enters the prior. Scripts, tables, figures and videos are in
+`out/prior/` (`summary.txt`); everything derived from Annot-16 stays there.
+
+- **The old fits did not move like mouths, and the prior can tell.** Their
+  controls crossed their whole range many times a second and sat outside
+  the span of real mouths in most frames. Real controls do neither. On
+  half-second windows the denoiser separates held-out speakers' movement
+  from the old fits and from real frames shuffled in time perfectly, and
+  from real movement at double speed almost always. A Gaussian on single
+  frames cannot do any of this; second-order linear dynamics can.
+- **With the prior the fit moves at human speed and stays in range.** At
+  weight 0.3 the speed distribution and the share of out-of-range frames
+  match those of the held-out speakers. This is what makes the videos look
+  like a mouth instead of a flicker.
+- **It costs phones.** The ten dev clips go from 36/179 edits to 52/179 at
+  weight 0.1, 81/179 at 0.3 and 112/179 at 1, where nothing closes any
+  more; the 20 held-out clips from 39/378 to 118/378 at 0.3. The fast
+  movement was doing acoustic work: with realistic motion the Maeda tract
+  loses stops, vowels and approximants. Asking the prior about nothing finer
+  than 0.3 sd buys back few phones and lets the speed double.
+- **It brings the fit somewhat closer to real mouths.** Against the EMA
+  coils, correlation rises from 0.25 to 0.32 (BY2014) and from 0.22 to 0.44
+  (USC-TIMIT F1); the coil-following ceiling is 0.79 and 0.70. Tongue points
+  are a little nearer (5.5 and 7.5 mm, was 6.4 and 7.9) but still further
+  off than a rest posture. Started at
+  the coil-following mouth, the fit still walks away, less far (0.41 and
+  0.48, was 0.34 and 0.42). Fits to the held-out MRI speakers' scanner audio
+  show the same: nearer the real controls and outlines than without the
+  prior, far from following them.
+- **It does not choose the closure or open the port.** Lips still close for
+  /t d n/ and /k ɡ ŋ/, and the port stays shut on nasals. A prior about
+  movement says a lip closure and a tongue closure are equally human; only
+  the audio can say which was made, and our loss does not: with the prior
+  on, moving the closures to their textbook place and refining still ends
+  under 1% higher in loss.
+- **MRI at 2.4 mm does not show closures.** Outlines a pixel apart leave
+  Maeda's lips ajar, so the lip opening was also fitted to the measured lip
+  gap, with anything under 1 mm shut. The tongue cannot be treated this way:
+  /i/ sits as close to the palate as /k/ in these outlines. Real mouths, as
+  Maeda follows them, therefore close fully in a minority of their own
+  stops, and the prior has seen few true closures. The velum-to-wall
+  distance is a weak reading of the port, mapped so that it errs toward
+  shut.
+
+## A mouth made of real mouths (Nov 2026)
+
+`fit.Mouth` is a second mouth for the direct fit. A mouth is what
+`mri_tract.py` measures on an MRI frame: 36 gaps between wall and tongue from
+glottis to lips, the section lengths, and how far the velum is off the
+pharynx wall. The space is the mean mouth of the same 14 speakers, eight ways
+their mean mouths differ (a free, lightly penalised offset per clip, since
+every voice we fit is an unseen speaker), 16 principal components of movement
+about a speaker's own mean, and the port. The prior is last round's denoiser,
+trained in those coordinates. Gap to area is Maeda's α/β and nothing is
+calibrated on audio. The loss has a second term on band levels
+(`objective.BandLoss`). No phone enters the fit or the prior. Scripts,
+tables, wavs and videos are in `out/mouth/` (`summary.txt`); the space and
+its prior stay there.
+
+| Direct fit | Dev edits | Held-out |
+|---|---|---|
+| Maeda, no prior | 36/179 | 39/378 |
+| Maeda, prior at human speed | 81/179 | 118/378 |
+| Maeda, band-level loss, no prior | 28/179 | |
+| Maeda, band-level loss, prior at human speed | 80/179 | |
+| Mouth space, band-level loss, no prior | 13/179 | |
+| Mouth space, band-level loss, prior at human speed | 24/179 | 22/378 |
+
+- **Human-speed movement no longer costs intelligibility.** At the prior
+  weight where the fits move as fast as real mouths (0.5), the mouth space
+  reads better than Maeda did with no prior at all. Almost no frame leaves
+  the range of real mouths, and the denoiser can hardly tell the fits from
+  held-out speakers' movement (AUC 0.66, held-out clips 0.76; 1.0 without
+  the prior, when the same space moves six times too fast). Weights 0.3
+  and 1 give 19 and 25 edits, a third too fast and a third too slow.
+  `Maeda` is no longer the best direct-fit mouth. It stays for the network
+  and for `render.py`, which draws only Maeda mouths;
+  `out/mouth/animate.py` draws these.
+- **It was the mouth, not the loss.** Two renders of one mouth with
+  different noise differ a third to a quarter as much in band levels as in
+  STFT bins. Adding the term takes Maeda from 36 to 28 edits without the
+  prior. With the prior it only looks better: the loss doubled, so the same weight
+  holds the mouth half as hard. At the weight that restores human speed
+  (0.6) Maeda is back at 80/179. The mouth space fits the band levels as
+  well as 40 free areas without the prior (0.28 over the clip, 0.31 within
+  60 ms of stops; free areas 0.32 and 0.36) and nearly so with it (0.37 and
+  0.43; Maeda with its prior 0.55 and 0.62).
+- **The true mouth is still not a good-sounding mouth.** Held-out speakers'
+  measured mouths through the tube, with only the source fitted to the
+  scanner audio, end at a band-level loss of 1.39 and 213/269 edits; fits
+  end near 0.4. The same speaker's mouth from 3 s later is worse on both
+  (1.58, 238/269), but a motionless mean mouth scores a lower loss (1.08)
+  while being read worst (258/269). The space is worth having for its
+  shapes and its movement, not because the outlines sound right.
+- **Outlines a pixel apart cannot say what touches.** Calling every gap under
+  0.5 or 1 mm shut closes more real stops at the right place and seals as
+  many vowels, and the true mouth sounds worse at each step (band-level
+  1.30 with none, then 1.71 and 2.13). So the tongue gets no dead zone. The
+  lips do, as last round: lips within 1 mm are shut, which makes most real
+  lip stops read shut, touches few vowels and costs the true mouth little
+  (1.39). Measured this way, real mouths close at the right place in most
+  lip and tongue-tip stops and a minority of dorsal ones, far more than
+  when Maeda followed them. That is the ceiling for what this prior can
+  teach about closures.
+- **The closure is still wherever is convenient.** The fit narrows lips and
+  tongue tip together for every stop and leaves the dorsum down: on the dev
+  clips 15% of /p b m/, 51% of /t d n/ and none of /k ɡ ŋ/ close at the
+  right place (held-out 29%, 45%, 15%). Re-making each closure at the three
+  places and comparing the candidates on the frames around it
+  (`out/place/search.py`, in this space) does not find it either: the
+  candidate at the true place has a 3% lower local loss on average, the
+  first time the sign is right, but it wins in 17 of 41 closures, and the
+  fit as it stands is right in 21, most stops being alveolar. Not adopted.
+- **The port stays shut on every nasal.** The velum's outline (its main
+  component, its height) reads the port no better than its distance from
+  the wall. A discriminant trained on phone labels would read it better and
+  is not used. The prior has the port among its coordinates, but a port
+  that stays shut for half a second is ordinary real movement, and the
+  audio is as happy with a murmur through a leak. Caveat: in these fits a
+  hard floor on the coupling gave the audio exactly zero gradient on a shut
+  velum, so only the priors could open it. The floor is now smooth; the
+  result has not been rerun.
+- **Sixteen components.** At the same prior weight eight read 33/179 and
+  cannot shut the lips, not even on real mouths; 24 read 22/179 and fit a
+  little closer (band-level 0.34 against 0.37). The priors of 8, 12, 16 and 24 components all tell real
+  movement from the same movement at double speed. Twelve was not fitted.
+- **Swapping mouths still destroys the speech** (162/179 edits when each
+  phone gets the mouth of another, 172/179 with one mean mouth), and flat
+  lung pressure and glottis leave half the phones (94/179).
+- **It moves like a mouth, not like the speaker's mouth.** Fitted to the
+  held-out MRI speakers' scanner audio from a neutral start, the coordinates
+  correlate 0.10 with the real ones (0.26 over the first four components,
+  0.25 per gridline gap), and the gaps follow the measured movement no
+  better than a mouth held still. Started at the truth the fit stays nearer
+  (0.53) and ends at a higher loss than the neutral start (band-level 0.44
+  against 0.39): the audio loss is not lowest at the truth. Maeda with its
+  prior gave 0.17 and 0.55 on its own controls.
+- The EMA comparison was not rerun: the coils are registered to Maeda's
+  fleshpoints, and gaps along gridlines have none.
+
 ## Next
 
-1. Give the fit a prior for what the audio leaves open: where a closure is
-   and whether the port is open. Search will not find them, since the loss is
-   flat there. The prior has to be about how mouths move, not about the phone,
-   or the direct fit can no longer show a learner what they did: the
-   MRI-derived mouth space with a model of its real trajectories (USC
-   75-speaker corpus, Lim et al. 2021, CC BY, in `pronunciation/.work/usc75/`;
-   its Annot-16 tracks are research use only, do not redistribute). Judge it
-   by closure place, the port and the EMA benchmark, not by phone edits.
-2. Retrain the network with the aerodynamic source and a colour per speaker.
-   Its mouth is the only start so far that keeps the port open on nasals.
-3. In Maeda fits over half of a fricative's noise is aspiration through a
+1. Make the audio say where the closure is and whether the port is open.
+   The mouth now fits near stops as well as free areas do, moves like a
+   mouth, and still closes at the lips and tongue tip together with the port
+   shut. The tube's own bursts and transitions differ from real ones (see
+   `out/place/cues.txt`), so the candidate at the true place wins by 3%, not
+   by enough. Fix the burst and frication spectra against real stops first.
+2. Teach the prior what the audio's source says about the mouth: sustained
+   voicing behind a sealed mouth means an open port. The MRI corpus has the
+   audio to learn this from, with no phone labels.
+3. Give the prior real contact: from the MRI image intensity or a finer
+   corpus. Dorsal closures are the ones the outlines show least.
+4. Retrain the network with the aerodynamic source, a colour per speaker and
+   this mouth. Its mouth is the only start so far that keeps the port open on
+   nasals.
+5. In Maeda fits over half of a fricative's noise is aspiration through a
    narrowed tract, not frication at the constriction (free areas: under a
    tenth). Check the two noise levels against flow measurements before
    trusting which one a fit picks.

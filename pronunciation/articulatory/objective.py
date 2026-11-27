@@ -3,6 +3,7 @@ import math
 
 import torch
 from torch import nn
+from torch.nn import functional as F
 
 
 def mel_bank(size, device, bands=80):
@@ -44,6 +45,34 @@ class AudioLoss(nn.Module):
                 floor = b.max().clamp_min(1e-8)*1e-3
                 log_error = (a.clamp_min(floor).log()-b.clamp_min(floor).log()).abs().mean()
             losses.append((a-b).norm()/b.norm().clamp_min(1e-6) + log_error)
+        return torch.stack(losses).mean()
+
+
+class BandLoss(nn.Module):
+    """AudioLoss's two terms on band levels: power pooled over 24 mel bands and 3 frames before the root.
+
+    Two renders of one mouth with different noise differ bin by bin as much
+    as a fit differs from its recording, which buries small true differences
+    (a closure's place). Pooled power is nearly the same for both.
+    """
+
+    def __init__(self, target, bands=24, time=3):
+        super().__init__()
+        self.time = time
+        self.banks = {size: mel_bank(size, target.device, bands) for size in (256, 512, 1024)}
+        self.windows = {size: torch.hann_window(size, device=target.device) for size in self.banks}
+        self.targets = {size: self.levels(target, size) for size in self.banks}
+
+    def levels(self, audio, size):
+        power = torch.stft(audio, size, size//4, window=self.windows[size], return_complex=True).abs().square()
+        return F.avg_pool1d(self.banks[size] @ power, self.time, 1, self.time//2).add(1e-10).sqrt()
+
+    def forward(self, prediction, sizes=(256, 512, 1024)):
+        """Sizes under 256 cannot resolve the bands and are skipped."""
+        losses = []
+        for size in set(sizes) & set(self.banks):
+            a, b = self.levels(prediction, size), self.targets[size]
+            losses.append((a-b).norm()/b.norm().clamp_min(1e-6) + ((a+1e-4).log()-(b+1e-4).log()).abs().mean())
         return torch.stack(losses).mean()
 
 

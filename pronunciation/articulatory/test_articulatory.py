@@ -9,8 +9,10 @@ import torch
 
 from evaluate import edit_distance, summarize
 from network import ControlNet, GestureLoss
-from objective import AudioLoss, envelope, mel_bank
+from objective import AudioLoss, BandLoss, envelope, mel_bank
 from prepare import AUDIO, MODEL, OUT
+import fit
+import prior
 from maeda import NAMES, _native, _scaled_native, contours, preset
 from synth import SR, Synth, aerodynamics, effort, effort_weights, geometry, interpolate, transfer
 
@@ -347,6 +349,78 @@ class Tests(unittest.TestCase):
                     self.assertTrue(np.isfinite(data[name]).all())
                 self.assertTrue((np.diff(data['boundaries']) > 0).all())
                 self.assertTrue(((data['relative'] >= 0) & (data['relative'] <= 1.00001)).all())
+
+    def test_movement_prior(self):
+        # Synthetic "real" movement: slow sinusoids. The prior must prefer it to the
+        # same frames shuffled or played at double speed, and pull a jittery path smooth.
+        def paths(count):
+            t = torch.arange(300.)[:, None, None]/100
+            rate, phase = 1 + 3*torch.rand(2, count, 4), 6.28*torch.rand(2, count, 4)
+            return list((torch.sin(6.28*rate[0]*t+phase[0]) + torch.sin(6.28*rate[1]*t+phase[1])).unbind(1))
+        model = prior.train(paths(200), steps=400, batch=64, device='cpu')
+        sigma = torch.tensor([.3])
+        energy = lambda x: float(torch.stack([model.energy(x, sigma).mean() for _ in range(8)]).mean())
+        real = paths(1)[0]
+        self.assertLess(energy(real), .5*energy(real[torch.randperm(300)]))
+        self.assertLess(energy(real), .8*energy(real[::2]))
+        jittery = (real + .3*torch.randn_like(real)).requires_grad_()
+        optimizer = torch.optim.Adam([jittery], lr=.02)
+        rough = lambda x: float(x.diff(n=2, dim=0).square().mean())
+        before = rough(jittery)
+        for _ in range(200):
+            optimizer.zero_grad()
+            model.energy(jittery).mean().backward()
+            optimizer.step()
+        self.assertLess(rough(jittery), .2*before)
+
+    def test_band_loss(self):
+        # Two noise draws of one mouth differ little in band levels; another vowel or a missing closure still shows.
+        synth = Synth(closures=True)
+
+        def say(vowel, lips, seed):
+            raw = preset(vowel).repeat(60, 1)
+            raw[20:30, 4] = lips
+            noise = torch.randn(1, 59*160, generator=torch.Generator().manual_seed(seed))
+            return synth(raw, torch.tensor([[0., -1.5]]).repeat(60, 1), torch.full((60,), 120.), torch.ones(60), 59*160, noise=noise)
+        target = say('aa', -8., 0)
+        stft, band = AudioLoss(target), BandLoss(target)
+        again = say('aa', -8., 1)
+        self.assertLess(float(band(again)), .4*float(stft(again)))
+        for other in (say('iy', -8., 1), say('aa', 0., 1)):
+            self.assertGreater(float(band(other)/band(again)), 1.5*float(stft(other)/stft(again)))
+        again.requires_grad_()
+        band(again, (128, 256)).backward()
+        self.assertTrue(torch.isfinite(again.grad).all())
+
+    def test_mouth(self):
+        torch.manual_seed(0)
+        space = dict(centre=torch.cat((torch.full((36,), 1.), torch.full((36,), .45), torch.tensor([.05]))),
+                     anatomy=.05*torch.randn(8, 73), basis=torch.cat((.2*torch.randn(4, 73), .3*torch.eye(73)[72:])),
+                     model=prior.Denoiser(5).state_dict())
+        mouth = fit.Mouth(50, space)
+        areas, lengths, coupling = (t.detach() for t in mouth())
+        self.assertEqual((areas.shape, lengths.shape, coupling.shape), ((50, 36), (50, 36), (50,)))
+        self.assertLess(float(coupling.max()), .001)
+        # Outlines in contact seal the mouth but never the pharynx; a velum off the wall opens the port.
+        shape = mouth.mouth().detach().clone()
+        shape[:, 30], shape[:, 5], shape[:, 72] = 0., 0., .5
+        areas, _, coupling = mouth.tube(shape)
+        self.assertLess(float(areas[0, 30]), .002)
+        self.assertGreater(float(areas[0, 5]), .1)
+        self.assertAlmostEqual(float(coupling[0]), .6, places=3)
+        output = Synth(closures=True).sound(*mouth(), torch.zeros(50, 2), torch.full((50,), 120.), torch.ones(50), 49*160,
+                                            junction=mouth.junction)
+        (output.square().mean() + mouth.penalty(torch.ones(50))).backward()
+        for parameter in (mouth.x, mouth.speaker):
+            self.assertTrue(torch.isfinite(parameter.grad).all() and parameter.grad.abs().sum() > 0)
+        # The audio alone must reach the velum from its shut start.
+        mouth.zero_grad()
+        target = Synth(closures=True).sound(*mouth.tube(shape), torch.zeros(50, 2), torch.full((50,), 120.), torch.ones(50), 49*160,
+                                            junction=mouth.junction).detach()
+        output = Synth(closures=True).sound(*mouth(), torch.zeros(50, 2), torch.full((50,), 120.), torch.ones(50), 49*160,
+                                            junction=mouth.junction)
+        (output - target).square().mean().backward()
+        self.assertGreater(float(mouth.x.grad[:, -1].abs().sum()), 0)
 
 
 if __name__ == '__main__':
