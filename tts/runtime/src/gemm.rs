@@ -115,7 +115,14 @@ fn gemm_avx(m: usize, n: usize, k: usize, a: &[f32], b: B, c: &mut [f32], ldc: u
 fn blocked<L: Lanes, const MR: usize, const V: usize, const NR: usize>(
     m: usize, n: usize, k: usize, a: &[f32], b: B, c: &mut [f32], ldc: usize,
 ) {
-    debug_assert_eq!(NR, V * L::N);
+    blocked_by::<L, MR, V, NR, false>(m, n, k, a, b, c, ldc)
+}
+
+/// With `LANE`, the NEON by-lane microkernel.
+#[inline(always)]
+fn blocked_by<L: Lanes, const MR: usize, const V: usize, const NR: usize, const LANE: bool>(
+    m: usize, n: usize, k: usize, a: &[f32], b: B, c: &mut [f32], ldc: usize,
+) {
     let mut buf = vec![];
     // Whole panels per block, so a block of prepacked B starts on a panel boundary.
     let nc = NC / NR * NR;
@@ -136,7 +143,15 @@ fn blocked<L: Lanes, const MR: usize, const V: usize, const NR: usize>(
                 let rows = MR.min(m - p * MR);
                 for q in 0..cols.div_ceil(NR) {
                     let mut acc = [[0f32; NR]; MR];
-                    micro::<L, MR, V, NR>(a, &block[q * stride + start..][..kc * NR], &mut acc);
+                    let panel = &block[q * stride + start..][..kc * NR];
+                    #[cfg(target_arch = "aarch64")]
+                    if LANE {
+                        micro_lane::<MR, V, NR>(a, panel, &mut acc);
+                    } else {
+                        micro::<L, MR, V, NR>(a, panel, &mut acc);
+                    }
+                    #[cfg(not(target_arch = "aarch64"))]
+                    micro::<L, MR, V, NR>(a, panel, &mut acc);
                     let j = j0 + q * NR;
                     for (r, acc) in acc.iter().enumerate().take(rows) {
                         let row = &mut c[(p * MR + r) * ldc + j..];
@@ -165,6 +180,34 @@ fn micro<L: Lanes, const MR: usize, const V: usize, const NR: usize>(a: &[f32], 
     for (acc, c) in acc.iter_mut().zip(c) {
         for (i, c) in c.into_iter().enumerate() {
             c.store(&mut acc[i * L::N..]);
+        }
+    }
+}
+
+/// NEON with A loaded four rows at a time and fused by lane (fmla by element): a quarter of the A loads.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn micro_lane<const MR: usize, const V: usize, const NR: usize>(a: &[f32], b: &[f32], acc: &mut [[f32; NR]; MR]) {
+    use std::arch::aarch64::*;
+    // SAFETY: NEON is baseline; chunks hold MR and NR floats, MR a multiple of 4 and NR = 4 V.
+    unsafe {
+        let mut c = [[vdupq_n_f32(0.0); V]; MR];
+        for (a, b) in a.chunks_exact(MR).zip(b.chunks_exact(NR)) {
+            let bv: [float32x4_t; V] = std::array::from_fn(|i| vld1q_f32(b[i * 4..].as_ptr()));
+            for g in 0..MR / 4 {
+                let x = vld1q_f32(a[g * 4..].as_ptr());
+                for i in 0..V {
+                    c[4 * g][i] = vfmaq_laneq_f32::<0>(c[4 * g][i], bv[i], x);
+                    c[4 * g + 1][i] = vfmaq_laneq_f32::<1>(c[4 * g + 1][i], bv[i], x);
+                    c[4 * g + 2][i] = vfmaq_laneq_f32::<2>(c[4 * g + 2][i], bv[i], x);
+                    c[4 * g + 3][i] = vfmaq_laneq_f32::<3>(c[4 * g + 3][i], bv[i], x);
+                }
+            }
+        }
+        for (acc, c) in acc.iter_mut().zip(c) {
+            for (i, c) in c.into_iter().enumerate() {
+                vst1q_f32(acc[i * 4..].as_mut_ptr(), c);
+            }
         }
     }
 }
@@ -238,7 +281,7 @@ mod tests {
     }
 
     #[inline(always)]
-    fn tile_speed<L: Lanes, const MR: usize, const V: usize, const NR: usize>() -> String {
+    fn tile_speed<L: Lanes, const MR: usize, const V: usize, const NR: usize, const LANE: bool>() -> String {
         let mut out = String::new();
         for (m, n, k) in [(448usize, 521usize, 1344usize), (36, 8337, 396), (72, 2084, 504)] {
             let a: Vec<f32> = (0..m.div_ceil(MR) * k * MR).map(|i| (i % 7) as f32 * 1e-3).collect();
@@ -247,7 +290,7 @@ mod tests {
             let mut c = vec![0f32; m * n];
             let t = std::time::Instant::now();
             for _ in 0..5 {
-                blocked::<L, MR, V, NR>(m, n, k, &a, B::Rows(&row), &mut c, n);
+                blocked_by::<L, MR, V, NR, LANE>(m, n, k, &a, B::Rows(&row), &mut c, n);
             }
             out += &format!(" {:5.1}", 10.0 * (m * n * k) as f64 / t.elapsed().as_secs_f64() / 1e9);
         }
@@ -258,12 +301,21 @@ mod tests {
     #[test]
     #[ignore]
     fn tiles() {
-        eprintln!("4x8   {}", tile_speed::<F4, 4, 2, 8>());
-        eprintln!("8x8   {}", tile_speed::<F4, 8, 2, 8>());
-        eprintln!("4x16  {}", tile_speed::<F4, 4, 4, 16>());
-        eprintln!("6x16  {}", tile_speed::<F4, 6, 4, 16>());
-        eprintln!("8x12  {}", tile_speed::<F4, 8, 3, 12>());
-        eprintln!("12x8  {}", tile_speed::<F4, 12, 2, 8>());
+        eprintln!("4x8   {}", tile_speed::<F4, 4, 2, 8, false>());
+        eprintln!("8x8   {}", tile_speed::<F4, 8, 2, 8, false>());
+        eprintln!("4x16  {}", tile_speed::<F4, 4, 4, 16, false>());
+        eprintln!("6x16  {}", tile_speed::<F4, 6, 4, 16, false>());
+        eprintln!("8x12  {}", tile_speed::<F4, 8, 3, 12, false>());
+        eprintln!("12x8  {}", tile_speed::<F4, 12, 2, 8, false>());
+        #[cfg(target_arch = "aarch64")]
+        {
+            eprintln!("lane 4x8   {}", tile_speed::<F4, 4, 2, 8, true>());
+            eprintln!("lane 8x8   {}", tile_speed::<F4, 8, 2, 8, true>());
+            eprintln!("lane 4x16  {}", tile_speed::<F4, 4, 4, 16, true>());
+            eprintln!("lane 8x12  {}", tile_speed::<F4, 8, 3, 12, true>());
+            eprintln!("lane 12x8  {}", tile_speed::<F4, 12, 2, 8, true>());
+            eprintln!("lane 8x16  {}", tile_speed::<F4, 8, 4, 16, true>());
+        }
         #[cfg(target_arch = "x86_64")]
         if avx() {
             // SAFETY: the CPU has AVX2 and FMA.
@@ -275,10 +327,10 @@ mod tests {
     #[target_feature(enable = "avx2,fma")]
     fn avx_tiles() {
         use crate::simd::F8;
-        eprintln!("avx 4x16  {}", tile_speed::<F8, 4, 2, 16>());
-        eprintln!("avx 6x16  {}", tile_speed::<F8, 6, 2, 16>());
-        eprintln!("avx 4x24  {}", tile_speed::<F8, 4, 3, 24>());
-        eprintln!("avx 8x8   {}", tile_speed::<F8, 8, 1, 8>());
+        eprintln!("avx 4x16  {}", tile_speed::<F8, 4, 2, 16, false>());
+        eprintln!("avx 6x16  {}", tile_speed::<F8, 6, 2, 16, false>());
+        eprintln!("avx 4x24  {}", tile_speed::<F8, 4, 3, 24, false>());
+        eprintln!("avx 8x8   {}", tile_speed::<F8, 8, 1, 8, false>());
     }
 
     #[test]
