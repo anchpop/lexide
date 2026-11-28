@@ -2,6 +2,8 @@
 //! microkernel is written once on `Lanes`; each target picks the widest vectors it has and the tile that fills
 //! its registers.
 
+#[cfg(target_arch = "x86_64")]
+use crate::simd::avx;
 use crate::simd::{F4, Lanes};
 
 /// Blocks of B are KC×NC (in L2) while each A panel's KC slice sits in L1.
@@ -14,11 +16,6 @@ const NC: usize = 256;
 pub struct Tile {
     pub mr: usize,
     pub nr: usize,
-}
-
-#[cfg(target_arch = "x86_64")]
-fn avx() -> bool {
-    std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
 }
 
 /// Measured with `tiles` below. AVX2 (16 ymm): 6×16, 12 accumulators. NEON (32 registers): 4×16, the fastest on
@@ -64,7 +61,14 @@ pub type Row<'a> = &'a dyn Fn(usize) -> (&'a [f32], isize);
 
 /// Rows `k0..k0+k`, columns `j0..j0+n` of B in panel layout, writing every element (zeros included).
 #[inline(always)]
-fn pack_rows<const NR: usize>(k0: usize, k: usize, j0: usize, n: usize, out: &mut Vec<f32>, row: Row) {
+fn pack_rows<const NR: usize>(
+    k0: usize,
+    k: usize,
+    j0: usize,
+    n: usize,
+    out: &mut Vec<f32>,
+    row: Row,
+) {
     out.resize(n.div_ceil(NR) * k * NR, 0.0);
     for r in 0..k {
         let (src, offset) = row(k0 + r);
@@ -76,7 +80,11 @@ fn pack_rows<const NR: usize>(k0: usize, k: usize, j0: usize, n: usize, out: &mu
             } else {
                 for (c, d) in dst.iter_mut().enumerate() {
                     let i = start + c as isize;
-                    *d = if c < cols && (0..src.len() as isize).contains(&i) { src[i as usize] } else { 0.0 };
+                    *d = if c < cols && (0..src.len() as isize).contains(&i) {
+                        src[i as usize]
+                    } else {
+                        0.0
+                    };
                 }
             }
         }
@@ -113,7 +121,13 @@ fn gemm_avx(m: usize, n: usize, k: usize, a: &[f32], b: B, c: &mut [f32], ldc: u
 /// The blocked loop for a tile of MR rows by V vectors of L (NR = V * L::N columns).
 #[inline(always)]
 fn blocked<L: Lanes, const MR: usize, const V: usize, const NR: usize>(
-    m: usize, n: usize, k: usize, a: &[f32], b: B, c: &mut [f32], ldc: usize,
+    m: usize,
+    n: usize,
+    k: usize,
+    a: &[f32],
+    b: B,
+    c: &mut [f32],
+    ldc: usize,
 ) {
     let mut buf = vec![];
     // Whole panels per block, so a block of prepacked B starts on a panel boundary.
@@ -150,7 +164,11 @@ fn blocked<L: Lanes, const MR: usize, const V: usize, const NR: usize>(
 }
 
 #[inline(always)]
-fn micro<L: Lanes, const MR: usize, const V: usize, const NR: usize>(a: &[f32], b: &[f32], acc: &mut [[f32; NR]; MR]) {
+fn micro<L: Lanes, const MR: usize, const V: usize, const NR: usize>(
+    a: &[f32],
+    b: &[f32],
+    acc: &mut [[f32; NR]; MR],
+) {
     let mut c = [[L::zero(); V]; MR];
     for (a, b) in a.chunks_exact(MR).zip(b.chunks_exact(NR)) {
         let bv: [L; V] = std::array::from_fn(|i| L::load(&b[i * L::N..]));
@@ -227,11 +245,18 @@ mod tests {
             .collect();
         let mut wide_c = vec![0.0; m * n];
         blocked::<F4, 8, 3, 12>(m, n, k, &packed, B::Packed(&wide), &mut wide_c, n);
-        assert!(c.iter().zip(&wide_c).all(|(x, y)| (x - y).abs() <= 1e-3 * x.abs().max(1.0)));
+        assert!(
+            c.iter()
+                .zip(&wide_c)
+                .all(|(x, y)| (x - y).abs() <= 1e-3 * x.abs().max(1.0))
+        );
         for r in 0..m {
             for j in 0..n {
                 let want: f32 = (0..k).map(|i| a[r * k + i] * b[i * n + j]).sum();
-                assert!((c[r * n + j] - want).abs() <= 1e-3 * want.abs().max(1.0), "{r},{j}");
+                assert!(
+                    (c[r * n + j] - want).abs() <= 1e-3 * want.abs().max(1.0),
+                    "{r},{j}"
+                );
             }
         }
     }
@@ -239,8 +264,14 @@ mod tests {
     #[inline(always)]
     fn tile_speed<L: Lanes, const MR: usize, const V: usize, const NR: usize>() -> String {
         let mut out = String::new();
-        for (m, n, k) in [(448usize, 521usize, 1344usize), (36, 8337, 396), (72, 2084, 504)] {
-            let a: Vec<f32> = (0..m.div_ceil(MR) * k * MR).map(|i| (i % 7) as f32 * 1e-3).collect();
+        for (m, n, k) in [
+            (448usize, 521usize, 1344usize),
+            (36, 8337, 396),
+            (72, 2084, 504),
+        ] {
+            let a: Vec<f32> = (0..m.div_ceil(MR) * k * MR)
+                .map(|i| (i % 7) as f32 * 1e-3)
+                .collect();
             let b: Vec<f32> = (0..k * n).map(|i| (i % 5) as f32 * 1e-3).collect();
             let row = |r: usize| (&b[r * n..][..n], 0);
             let mut c = vec![0f32; m * n];
@@ -248,7 +279,10 @@ mod tests {
             for _ in 0..5 {
                 blocked::<L, MR, V, NR>(m, n, k, &a, B::Rows(&row), &mut c, n);
             }
-            out += &format!(" {:5.1}", 10.0 * (m * n * k) as f64 / t.elapsed().as_secs_f64() / 1e9);
+            out += &format!(
+                " {:5.1}",
+                10.0 * (m * n * k) as f64 / t.elapsed().as_secs_f64() / 1e9
+            );
         }
         out
     }

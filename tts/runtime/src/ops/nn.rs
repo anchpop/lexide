@@ -117,9 +117,14 @@ impl Conv {
                                 let (src, shift) = (&xg[(r / k) * t..][..t], shift(r));
                                 // Outputs whose tap lands inside the input, as in `depthwise`.
                                 let lo = ((-shift).max(0) as usize).div_ceil(s).min(to);
-                                let hi = ((t as isize - shift).max(0) as usize).div_ceil(s).clamp(lo, to);
+                                let hi = ((t as isize - shift).max(0) as usize)
+                                    .div_ceil(s)
+                                    .clamp(lo, to);
                                 cols.extend(std::iter::repeat_n(0.0, lo));
-                                cols.extend((lo..hi).map(|j| src[(j as isize * s as isize + shift) as usize]));
+                                cols.extend(
+                                    (lo..hi)
+                                        .map(|j| src[(j as isize * s as isize + shift) as usize]),
+                                );
                                 cols.extend(std::iter::repeat_n(0.0, to - hi));
                             }
                         }

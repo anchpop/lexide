@@ -1,30 +1,53 @@
-//! Transcendentals over slices, four lanes at a time, for the activations on long renderer tensors. LLVM won't
-//! vectorize the scalar forms on wasm (and SSE2 lacks a vector round), so they're written on `crate::simd::F4`.
-//! Each stays within a few ulp of libm over the ranges the graphs produce; trig hands huge arguments to libm.
+//! Transcendentals over slices, a vector at a time, for the activations on long renderer tensors. LLVM won't
+//! vectorize the scalar forms on wasm (and SSE2 lacks a vector round), so they're written on `Lanes`: `F8` on
+//! x86-64 CPUs with AVX2, `F4` everywhere else. Each stays within a few ulp of libm over the ranges the graphs
+//! produce; trig hands huge arguments to libm.
 
 use std::f32::consts::{FRAC_2_PI, LOG2_E};
 
-use crate::simd::F4;
+use crate::simd::{F4, Lanes};
 
-fn s(x: f32) -> F4 {
-    F4::splat(x)
+#[inline(always)]
+fn s<V: Lanes>(x: f32) -> V {
+    V::splat(x)
 }
 
-/// Applies `f` to every element, four at a time (the tail padded with zeros).
 #[inline(always)]
-fn each(x: &mut [f32], f: impl Fn(F4) -> F4) {
-    let mut chunks = x.chunks_exact_mut(4);
+fn int<V: Lanes>(i: i32) -> V {
+    V::int(i)
+}
+
+/// Applies `f` to every element, a vector at a time (the tail padded with zeros).
+#[inline(always)]
+fn each<V: Lanes>(x: &mut [f32], f: impl Fn(V) -> V) {
+    let mut chunks = x.chunks_exact_mut(V::N);
     for c in &mut chunks {
-        let c: &mut [f32; 4] = c.try_into().unwrap();
-        f(F4::load(c)).store(c);
+        f(V::load(c)).store(c);
     }
     let tail = chunks.into_remainder();
     if !tail.is_empty() {
-        let mut pad = [0f32; 4];
+        let mut pad = [0f32; 8];
         pad[..tail.len()].copy_from_slice(tail);
-        f(F4::load(&pad)).store(&mut pad);
+        f(V::load(&pad)).store(&mut pad);
         tail.copy_from_slice(&pad[..tail.len()]);
     }
+}
+
+/// `each` with the widest vectors this CPU has; `$f` names a function generic over the vector.
+macro_rules! wide {
+    ($x:expr, $f:expr) => {{
+        #[cfg(target_arch = "x86_64")]
+        if crate::simd::avx() {
+            #[target_feature(enable = "avx2,fma")]
+            fn avx(x: &mut [f32]) {
+                // A closure here inherits the target features, so the kernel inlines into AVX code.
+                each::<crate::simd::F8>(x, |v| $f(v))
+            }
+            // SAFETY: the CPU has AVX2 and FMA.
+            return unsafe { avx($x) };
+        }
+        each::<F4>($x, |v| $f(v))
+    }};
 }
 
 /// Adding 1.5 * 2^23 rounds to the nearest integer (ties to even) and leaves it in the low mantissa bits.
@@ -32,76 +55,91 @@ const ROUND: f32 = 12_582_912.0;
 
 /// exp(x), saturating to inf above the f32 range and flushing to the smallest normal below it.
 #[inline(always)]
-fn exp4(x: F4) -> F4 {
+fn exp4<V: Lanes>(x: V) -> V {
     let x = x.clamp(-87.3, 89.0);
     let t = x.mul(s(LOG2_E)).add(s(ROUND));
     let n = t.sub(s(ROUND));
     // Cody-Waite split of ln 2, then a degree-6 polynomial on |r| <= ln2/2.
-    let r = x.sub(n.mul(s(0.693_145_75))).sub(n.mul(s(1.428_606_8e-6)));
-    let mut p = s(0.001_394_4);
+    let r = x.sub(n.mul(s::<V>(0.693_145_75))).sub(n.mul(s::<V>(1.428_606_8e-6)));
+    let mut p: V = s::<V>(0.001_394_4);
     for c in [0.008_333_45, 0.041_666_42, 0.166_666_67, 0.5, 1.0, 1.0] {
-        p = p.mul(r).add(s(c));
+        p = p.mul(r).add(s::<V>(c));
     }
     // 2^k in two factors, so k = 128 still scales a p below 1 to a finite result (and anything larger to inf).
-    let k = t.isub(F4::int(ROUND.to_bits() as i32));
+    let k = t.isub(int(ROUND.to_bits() as i32));
     let half = k.sar(1);
-    let scale = |k: F4| k.iadd(F4::int(127)).shl(23);
+    let scale = |k: V| k.iadd(int(127)).shl(23);
     p.mul(scale(half)).mul(scale(k.isub(half)))
 }
 
 /// sin(x + shift * pi/2) for |x| up to `TRIG_LIMIT`.
 #[inline(always)]
-fn sin4(x: F4, shift: i32) -> F4 {
+fn sin4<V: Lanes>(x: V, shift: i32) -> V {
     let t = x.mul(s(FRAC_2_PI)).add(s(ROUND));
     let j = t.sub(s(ROUND));
     let r = x
-        .sub(j.mul(s(1.570_312_5)))
-        .sub(j.mul(s(4.837_513e-4)))
-        .sub(j.mul(s(7.549_789_4e-8)));
-    let q = t.iadd(F4::int(shift));
+        .sub(j.mul(s::<V>(1.570_312_5)))
+        .sub(j.mul(s::<V>(4.837_513e-4)))
+        .sub(j.mul(s::<V>(7.549_789_4e-8)));
+    let q = t.iadd(int(shift));
     let r2 = r.mul(r);
-    let sp = s(-1.666_665_5e-1).add(r2.mul(s(8.332_161e-3).add(r2.mul(s(-1.951_529_6e-4)))));
+    let sp: V = s::<V>(-1.666_665_5e-1).add(r2.mul(s::<V>(8.332_161e-3).add(r2.mul(s::<V>(-1.951_529_6e-4)))));
     let sin = r.add(r.mul(r2).mul(sp));
-    let cp = s(4.166_664_6e-2).add(r2.mul(s(-1.388_731_6e-3).add(r2.mul(s(2.443_315_7e-5)))));
-    let cos = s(1.0).sub(s(0.5).mul(r2)).add(r2.mul(r2).mul(cp));
+    let cp: V = s::<V>(4.166_664_6e-2).add(r2.mul(s::<V>(-1.388_731_6e-3).add(r2.mul(s::<V>(2.443_315_7e-5)))));
+    let cos = s::<V>(1.0).sub(s::<V>(0.5).mul(r2)).add(r2.mul(r2).mul(cp));
     // Odd quadrants take the cosine (mask all ones when q is even), quadrants 2 and 3 flip the sign.
-    let even = q.and(F4::int(1)).isub(F4::int(1));
+    let even = q.and(int(1)).isub(int(1));
     let v = cos.xor(sin.xor(cos).and(even));
-    v.xor(q.and(F4::int(2)).shl(30))
+    v.xor(q.and(int(2)).shl(30))
 }
 
 pub fn exp(x: &mut [f32]) {
-    each(x, exp4)
+    wide!(x, exp4)
+}
+
+#[inline(always)]
+fn sigmoid4<V: Lanes>(v: V) -> V {
+    s::<V>(1.0).div(s::<V>(1.0).add(exp4(s::<V>(0.0).sub(v))))
 }
 
 pub fn sigmoid(x: &mut [f32]) {
-    each(x, |v| s(1.0).div(s(1.0).add(exp4(s(0.0).sub(v)))))
+    wide!(x, sigmoid4)
 }
 
 /// tanh(|x|) = (1 - e) / (1 + e) with e = exp(-2|x|), sign restored; a series near zero, where that loses
 /// relative accuracy.
 pub fn tanh(x: &mut [f32]) {
-    each(x, |v| {
-        let sign = v.and(F4::int(i32::MIN));
+    wide!(x, tanh4)
+}
+
+#[inline(always)]
+fn tanh4<V: Lanes>(v: V) -> V {
+    {
+        let sign = v.and(int(i32::MIN));
         let a = v.xor(sign);
-        let e = exp4(s(-2.0).mul(a));
-        let t = s(1.0).sub(e).div(s(1.0).add(e)).xor(sign);
+        let e = exp4(s::<V>(-2.0).mul(a));
+        let t = s::<V>(1.0).sub(e).div(s::<V>(1.0).add(e)).xor(sign);
         let x2 = v.mul(v);
-        let small = v.mul(s(1.0).add(
-            x2.mul(s(-0.333_333_34).add(x2.mul(s(0.133_333_33).add(x2.mul(s(-0.053_968_25)))))),
+        let small = v.mul(s::<V>(1.0).add(
+            x2.mul(s::<V>(-0.333_333_34).add(x2.mul(s::<V>(0.133_333_33).add(x2.mul(s::<V>(-0.053_968_25)))))),
         ));
         // |x| < 0.0625: all ones from the sign bit of x^2 - 0.0625^2.
-        let near = x2.sub(s(0.003_906_25)).sar(31);
+        let near = x2.sub(s::<V>(0.003_906_25)).sar(31);
         t.xor(t.xor(small).and(near))
-    })
+    }
 }
 
 /// Rational approximation on [-4, 4] (beyond, erf rounds to ±1), as in Eigen and XNNPACK.
 pub fn erf(x: &mut [f32]) {
-    each(x, |v| {
+    wide!(x, erf4)
+}
+
+#[inline(always)]
+fn erf4<V: Lanes>(v: V) -> V {
+    {
         let v = v.clamp(-4.0, 4.0);
         let x2 = v.mul(v);
-        let mut p = s(-2.726_142_3e-10);
+        let mut p: V = s::<V>(-2.726_142_3e-10);
         for c in [
             2.770_681_4e-8,
             -2.101_024e-6,
@@ -110,38 +148,48 @@ pub fn erf(x: &mut [f32]) {
             -2.954_600_1e-3,
             -1.609_603_3e-2,
         ] {
-            p = p.mul(x2).add(s(c));
+            p = p.mul(x2).add(s::<V>(c));
         }
-        let mut q = s(-1.456_607_2e-5);
+        let mut q: V = s::<V>(-1.456_607_2e-5);
         for c in [
             -2.133_740_6e-4,
             -1.682_827e-3,
             -7.373_329_2e-3,
             -1.426_474e-2,
         ] {
-            q = q.mul(x2).add(s(c));
+            q = q.mul(x2).add(s::<V>(c));
         }
         v.mul(p).div(q)
-    })
+    }
+}
+
+#[inline(always)]
+fn sin0<V: Lanes>(v: V) -> V {
+    sin4(v, 0)
+}
+
+#[inline(always)]
+fn cos0<V: Lanes>(v: V) -> V {
+    sin4(v, 1)
 }
 
 /// Beyond this the three-part pi/2 reduction loses accuracy; libm handles those (rare) inputs.
 const TRIG_LIMIT: f32 = 8192.0;
 
 pub fn sin(x: &mut [f32]) {
-    trig(x, 0, libm::sinf)
+    trig(x, |x| wide!(x, sin0), libm::sinf)
 }
 
 pub fn cos(x: &mut [f32]) {
-    trig(x, 1, libm::cosf)
+    trig(x, |x| wide!(x, cos0), libm::cosf)
 }
 
-fn trig(x: &mut [f32], shift: i32, exact: fn(f32) -> f32) {
+fn trig(x: &mut [f32], fast: fn(&mut [f32]), exact: fn(f32) -> f32) {
     let beyond = |v: f32| v.is_nan() || v.abs() > TRIG_LIMIT;
     // A fold rather than any(): branch-free, so it vectorizes.
     let big = x.iter().fold(false, |b, &v| b | beyond(v));
     let original = if big { x.to_vec() } else { vec![] };
-    each(x, |v| sin4(v, shift));
+    fast(x);
     for (v, &o) in x.iter_mut().zip(&original) {
         if beyond(o) {
             *v = exact(o);
@@ -172,6 +220,31 @@ mod tests {
         let mut v = xs.to_vec();
         f(&mut v);
         v
+    }
+
+    /// The four-lane kernels, which AVX2 machines otherwise never run, against the wide ones.
+    #[test]
+    fn four_lanes_match_wide() {
+        use super::{F4, each};
+        let xs: Vec<f32> = (-30000..30000).map(|i| i as f32 * 0.0029).collect();
+        let narrow = |f: fn(F4) -> F4| {
+            let mut v = xs.clone();
+            each::<F4>(&mut v, f);
+            v
+        };
+        type Kernels = (fn(F4) -> F4, fn(&mut [f32]));
+        let pairs: [Kernels; 5] = [
+            (super::exp4, super::exp),
+            (super::sin0, |x| super::trig(x, |x| super::each::<F4>(x, super::sin0), libm::sinf)),
+            (super::tanh4, super::tanh),
+            (super::sigmoid4, super::sigmoid),
+            (super::erf4, super::erf),
+        ];
+        for (four, wide) in pairs {
+            for (a, b) in narrow(four).iter().zip(apply(wide, &xs)) {
+                assert!((a - b).abs() <= 4.0 * f32::EPSILON * b.abs().max(1e-30) || a == &b, "{a} vs {b}");
+            }
+        }
     }
 
     #[test]
@@ -236,22 +309,34 @@ mod tests {
 
 #[cfg(test)]
 mod bench {
+    use crate::simd::Lanes;
     #[test]
     #[ignore]
     fn speed() {
-        let mut x: Vec<f32> = (0..1 << 20).map(|i| (i as f32 * 0.37).sin() * 3.0).collect();
+        let mut x: Vec<f32> = (0..1 << 20)
+            .map(|i| (i as f32 * 0.37).sin() * 3.0)
+            .collect();
         fn square(x: &mut [f32]) {
-            super::each(x, |v| v.mul(v))
+            super::each::<super::F4>(x, |v| v.mul(v))
         }
         fn sin_only(x: &mut [f32]) {
-            super::each(x, |v| super::sin4(v, 0))
+            super::each::<super::F4>(x, |v| super::sin4(v, 0))
         }
-        for (name, f) in [("sin", super::sin as fn(&mut [f32])), ("exp", super::exp), ("tanh", super::tanh), ("square", square), ("sin4", sin_only)] {
+        for (name, f) in [
+            ("sin", super::sin as fn(&mut [f32])),
+            ("exp", super::exp),
+            ("tanh", super::tanh),
+            ("square", square),
+            ("sin4", sin_only),
+        ] {
             let t = std::time::Instant::now();
             for _ in 0..20 {
                 f(&mut x);
             }
-            eprintln!("{name}: {:.2} ns/elem", t.elapsed().as_secs_f64() / 20.0 / x.len() as f64 * 1e9);
+            eprintln!(
+                "{name}: {:.2} ns/elem",
+                t.elapsed().as_secs_f64() / 20.0 / x.len() as f64 * 1e9
+            );
         }
     }
 }
