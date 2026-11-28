@@ -18,6 +18,7 @@ export interface Progress {
   total?: number
 }
 export interface LoadOptions {
+  signal?: AbortSignal
   onProgress?: (event: Progress) => void
 }
 export interface SpeakOptions {
@@ -53,27 +54,32 @@ export interface Voice<Input = readonly Gram[]> {
   release(): void
 }
 
-export function loadVoice(language: string, source: Espeak, options?: LoadOptions): Promise<Voice<string>>
+export function loadVoice(language: string, source: Espeak | 'text', options?: LoadOptions): Promise<Voice<string>>
 export function loadVoice(language: string, source: 'yap', options?: LoadOptions): Promise<Voice>
 export function loadVoice(language: string, options?: LoadOptions): Promise<Voice>
-export async function loadVoice(language: string, source: 'yap' | Espeak | LoadOptions = 'yap',
+export async function loadVoice(language: string, source: 'yap' | 'text' | Espeak | LoadOptions = 'yap',
                                 options: LoadOptions = {}): Promise<Voice | Voice<string>> {
   let espeak: Espeak | undefined
   if (typeof source === 'object') {
     if ('phonemize' in source) espeak = source
     else options = source // Original loadVoice(language, options) loads yap.
-  } else if (source !== 'yap') throw new TypeError('Expected yap or an espeak phonemizer')
-  const {onProgress} = options
+  } else if (source !== 'yap' && source !== 'text') throw new TypeError('Expected text, yap or an espeak phonemizer')
+  const {onProgress, signal} = options
+  signal?.throwIfAborted()
   void navigator.storage?.persist?.().catch(() => {})
   const worker = new Worker(new URL('./worker.js', import.meta.url), {type: 'module'})
   const pending = new Map<number, {resolve: (value: any) => void, reject: (error: Error) => void}>()
   let next = 0, closed = false
   function close(error: Error) {
+    if (closed) return
+    signal?.removeEventListener('abort', abort)
     closed = true
     worker.terminate()
     for (const call of pending.values()) call.reject(error)
     pending.clear()
   }
+  const abort = () => close(new Error('Voice released'))
+  signal?.addEventListener('abort', abort, {once: true})
   worker.onerror = event => close(new Error(event.message || 'Voice worker failed'))
   worker.onmessageerror = () => close(new Error('Unreadable worker reply'))
   worker.onmessage = ({data}) => {
@@ -99,9 +105,12 @@ export async function loadVoice(language: string, source: 'yap' | Espeak | LoadO
     return result
   }
   try {
-    const info = await request<{speakers: string[], espeak?: string}>({language: language + (espeak ? '/espeak' : '/yap')})
+    const info = await request<{speakers: string[], espeak?: string}>({language: language + (espeak ? '/espeak' : source === 'text' ? '/text' : '/yap')})
     const release = () => close(new Error('Voice released'))
     const speak = (grams: readonly Gram[], options?: SpeakOptions) => request<Audio>({grams, options})
+    if (source === 'text') {
+      return {speakers: info.speakers, release, speak: (text: string, options?: SpeakOptions) => request<Audio>({text, options})}
+    }
     if (espeak) {
       if (!info.espeak) throw new Error('Missing espeak configuration')
       const speakText = (text: string, options?: SpeakOptions) => request<Audio>(async () => {

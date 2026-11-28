@@ -33,4 +33,22 @@ All voices take `onProgress` at load time. At synthesis time they take `speaker`
 
 ## Build and test
 
-`pnpm build` needs `cargo` (with the `wasm32-unknown-unknown` target) and `wasm-pack` on `PATH`; it builds the engine into `dist/` and then compiles the TypeScript. `pnpm test:parity <scripts dir>` and `pnpm test:espeak <scripts dir>` check the Rust tokenizer and espeak mapping against voca/text.py and plain/stock_espeak.py (they need `cargo` too). `pnpm test:browser <yap.voca> [espeak.voca]` runs the built package in Chromium (`CHROMIUM_PATH`).
+`pnpm build` needs `cargo` (with the `wasm32-unknown-unknown` target) and `wasm-pack` on `PATH`; it builds the engine into `dist/` and then compiles the TypeScript. `pnpm test:parity <scripts dir>` and `pnpm test:espeak <scripts dir>` check the Rust tokenizer and espeak mapping against voca/text.py and plain/stock_espeak.py (they need `cargo` too). `pnpm test:browser <yap.voca> [espeak.voca [built-in-voice.voca ...]]` runs the built package in Chromium (`CHROMIUM_PATH`). Supplying built-in voices also verifies that selecting each one loads only its own front end and bundle.
+
+### Voices with built-in text front ends
+
+Hindi (`hin`), Mandarin (`zho-hans`), Japanese (`jpn`), Korean (`kor`)
+and Thai (`tha`) take raw text through a language-specific Rust front end.
+Pass `'text'` as the source. Each voice worker downloads its own front-end
+module and embedded language data on demand. Call `release()` when switching
+languages. To cancel a load in progress, pass an AbortSignal in the options.
+
+```js
+const voice = await loadVoice('hin', 'text')
+const audio = await voice.speak('आज मौसम अच्छा है।')
+voice.release()
+```
+
+Serve the `frontend-*.js`, `frontend-*_bg.wasm` and `frontend-notices.txt` files
+alongside the shared runtime. The notices include attribution and license
+texts for embedded dictionaries.

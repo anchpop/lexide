@@ -6,8 +6,12 @@ on:
     paths:
       - tagging/web-demo/**
       - tagging/lexide/src/pronunciation/**
+      - tts/frontends/**
+      - tts/voca/inventories/**
       - tts/runtime/**
       - tts/web/**
+      - tts/web-espeak/index.mjs
+      - tts/web-espeak/README.md
       - .github/workflows/web-demo.yml
   workflow_dispatch:
 
@@ -32,6 +36,7 @@ jobs:
           workspaces: |
             tagging/web-demo
             tts/runtime
+            tts/frontends
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack
@@ -46,8 +51,10 @@ jobs:
       # published once by hand and kept by the copy below.
       - run: |
           pnpm install --frozen-lockfile && pnpm build
-          mkdir -p ../../tagging/web-demo/www/pizza/lexide-speech
-          cp dist/*.js dist/*.mjs dist/*.wasm ../../tagging/web-demo/www/pizza/lexide-speech/
+          mkdir -p ../../tagging/web-demo/www/pizza/{lexide-speech,espeak-ng/source}
+          cp ../web-espeak/index.mjs ../../tagging/web-demo/www/pizza/espeak-ng/
+          cp ../web-espeak/{index.mjs,README.md} ../../tagging/web-demo/www/pizza/espeak-ng/source/
+          cp dist/*.js dist/*.mjs dist/*.wasm dist/frontend-notices.txt ../../tagging/web-demo/www/pizza/lexide-speech/
         working-directory: tts/web
       # Copy over the published tree rather than replacing it: cached older
       # HTML still needs its own hashed assets.

@@ -6,6 +6,7 @@ export class Voice {
   readonly sampleRate: number
   /** The espeak voice name, for voices that read espeak's IPA. */
   readonly espeak: string | undefined
+  readonly textFrontend: string | undefined
   speak(grams: string, options: string): Float32Array
   chunks(text: string): string[]
   speakText(text: string, ipa: string[], options: string): Float32Array

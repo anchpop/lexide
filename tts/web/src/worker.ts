@@ -5,18 +5,27 @@ import {voiceBase, voices} from './catalog.js'
 import type {Progress, Gram, SpeakOptions} from './index.js'
 
 const progress = (progress: Progress) => self.postMessage({progress})
+let phonemize: ((text: string) => string) | undefined
+async function loadFrontend(language: string) {
+  const module = await import(`./frontend-${language}.js`)
+  await module.default()
+  phonemize = text => module.phonemize(language, text)
+}
 async function load(language: string) {
   const hash = voices.get(language)
   if (!hash) throw new Error('No voice for ' + language)
   const root = await navigator.storage?.getDirectory?.().catch(() => undefined)
   const dir = await root?.getDirectoryHandle('lexide-speech', {create: true})
+  const frontend = language.endsWith('/text') ? language.split('/')[0] : undefined
   const [bundle, wasm] = await Promise.all([
     readAsset(dir, 'voice', hash, new URL(hash + '.voca', voiceBase), progress),
     readAsset(dir, 'wasm', wasmHash, new URL('./runtime_bg.wasm', import.meta.url), progress),
+    frontend && loadFrontend(frontend),
   ])
   await init({module_or_path: wasm})
   progress({phase: 'sessions'})
   const engine = new Engine(new Uint8Array(bundle))
+  if (engine.textFrontend !== frontend) throw new Error('Voice front end does not match the catalog')
   progress({phase: 'warmup'})
   engine.warmup()
   if (dir) {
@@ -40,7 +49,7 @@ function settings({take = crypto.getRandomValues(new Uint32Array(1))[0], seed = 
 }
 
 type Request = {id: number} & ({language: string} | {split: string} | {grams: Gram[], options?: SpeakOptions} |
-  {text: string, ipa: string[], options?: SpeakOptions})
+  {text: string, ipa?: string[], options?: SpeakOptions})
 let engine: Engine
 let queue = Promise.resolve()
 self.onmessage = ({data}: MessageEvent<Request>) => {
@@ -53,7 +62,8 @@ self.onmessage = ({data}: MessageEvent<Request>) => {
         self.postMessage({id: data.id, value: engine.chunks(data.split)})
       } else {
         const samples = 'grams' in data ? engine.speak(JSON.stringify(data.grams), settings(data.options))
-          : engine.speakText(data.text, data.ipa, settings(data.options))
+          : phonemize ? engine.speak(phonemize(data.text), settings(data.options))
+          : engine.speakText(data.text, data.ipa!, settings(data.options))
         self.postMessage({id: data.id, value: {samples, sampleRate: engine.sampleRate}}, {transfer: [samples.buffer]})
       }
     } catch (e) {

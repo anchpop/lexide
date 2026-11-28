@@ -44,11 +44,20 @@ fn main() {
                 );
                 let ipa: Vec<String> = calls.into_iter().map(|c| c.1).collect();
                 let grams = p.grams(text, &ipa).unwrap();
-                assert_eq!(
-                    grams,
-                    from_value::<Vec<Gram>>(row[2].clone()).unwrap(),
-                    "grams of {text:?}"
-                );
+                let reference: Vec<Gram> = from_value(row[2].clone()).unwrap();
+                if row[3].is_null() {
+                    // Python cannot tokenize a foreign sound. The public runtime
+                    // approximates it, preserving the text and punctuation.
+                    assert_eq!(grams.len(), reference.len());
+                    for (actual, original) in grams.iter().zip(&reference) {
+                        assert_eq!(actual.words, original.words);
+                        assert_eq!(actual.pos, original.pos);
+                    }
+                    assert!(tokenizer.tokenize(&grams).unwrap().first_phone.is_some());
+                    rows += 1;
+                    continue;
+                }
+                assert_eq!(grams, reference, "grams of {text:?}");
                 (grams, row[3].clone())
             }
             None => (
@@ -66,9 +75,6 @@ fn main() {
                     row[0]
                 );
                 assert_eq!(t.lexical, lexical.concat(), "lexical of {}", row[0]);
-            }
-            Err(e) if expected.is_null() => {
-                assert!(e.contains("outside the voice inventory"), "{e}")
             }
             other => panic!("{}: {:?}", row[0], other.map(|t| t.ids)),
         }

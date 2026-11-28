@@ -21,12 +21,19 @@ struct Manifest {
     /// False for distilled voices, trained without yap's pos, rarity and boundary hints.
     hints: Option<bool>,
     espeak: Option<espeak::Spec>,
+    text_frontend: Option<String>,
     frontend: frontend::Spec,
     graphs: std::collections::BTreeMap<String, usize>,
 }
 
 /// bundle_voice.py writes the graphs in this order.
 pub const STAGES: [&str; 5] = ["encode", "predict", "melody", "blend", "render"];
+
+enum TextSource {
+    Grams,
+    Espeak(Espeak),
+    Builtin(String),
+}
 
 pub struct Voice {
     pub sample_rate: u32,
@@ -36,7 +43,7 @@ pub struct Voice {
     max_tokens: usize,
     columns: usize,
     tokenizer: Tokenizer,
-    espeak: Option<Espeak>,
+    source: TextSource,
     graphs: Vec<Graph>,
 }
 
@@ -116,7 +123,12 @@ impl Voice {
             })
             .collect::<Result<_, _>>()?;
         let tokenizer = Tokenizer::new(m.frontend, &m.lexical, m.hints.unwrap_or(true))?;
-        let espeak = m.espeak.map(|spec| Espeak::new(spec, tokenizer.phones()));
+        let source = match (m.espeak, m.text_frontend) {
+            (Some(spec), None) => TextSource::Espeak(Espeak::new(spec, tokenizer.phones())),
+            (None, Some(name)) if m.hints == Some(false) => TextSource::Builtin(name),
+            (None, None) => TextSource::Grams,
+            _ => return Err("conflicting voice front ends".into()),
+        };
         Ok(Voice {
             sample_rate: m.sample_rate,
             speakers: m.speakers,
@@ -125,7 +137,7 @@ impl Voice {
             max_tokens: m.max_tokens,
             columns: m.lexical.len(),
             tokenizer,
-            espeak,
+            source,
             graphs,
         })
     }
@@ -141,7 +153,18 @@ impl Voice {
 
     /// The espeak mapping, for voices distilled to read espeak's IPA.
     pub fn espeak(&self) -> Option<&Espeak> {
-        self.espeak.as_ref()
+        match &self.source {
+            TextSource::Espeak(parser) => Some(parser),
+            _ => None,
+        }
+    }
+
+    /// Language module used by a bundled text front end.
+    pub fn text_frontend(&self) -> Option<&str> {
+        match &self.source {
+            TextSource::Builtin(name) => Some(name),
+            _ => None,
+        }
     }
 
     pub fn speak(&self, grams: &[Gram], options: &Options) -> Result<Audio, String> {
@@ -157,9 +180,8 @@ impl Voice {
         options: &Options,
     ) -> Result<Audio, String> {
         let espeak = self
-            .espeak
-            .as_ref()
-            .ok_or("this voice reads yap grams, not espeak")?;
+            .espeak()
+            .ok_or("this voice requires a different front end")?;
         let ipa: Vec<String> = espeak
             .chunks(text)
             .iter()

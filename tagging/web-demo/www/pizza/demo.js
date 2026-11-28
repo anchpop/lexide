@@ -80,11 +80,15 @@ async function synthesize(voice, text) {
   catch (error) {
     if (!/exceeds the voice token limit|Invalid predicted frame count/.test(error.message)) throw error
   }
-  const sentences = [...text.matchAll(/(?<=[.!?])\s+(?=\S)/gu)]
-  const spaces = sentences.length ? sentences : [...text.matchAll(/\s+(?=\S)/gu)]
-  if (!spaces.length) throw new Error('This word exceeds the voice token limit.')
   const middle = text.length / 2
-  const cut = spaces.reduce((a,b) => Math.abs(a.index-middle) <= Math.abs(b.index-middle) ? a : b).index
+  let cuts = [...text.matchAll(/(?<=[.!?。！？।])\s*(?=\S)/gu)].map(match => match.index)
+  if (!cuts.length) cuts = [...text.matchAll(/\s+(?=\S)/gu)].map(match => match.index)
+  if (!cuts.length && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(text)) {
+    const words = new Intl.Segmenter(field.lang, {granularity: 'word'}).segment(text)
+    cuts = [...words].map(word => word.index).filter(index => index > 0)
+  }
+  if (!cuts.length) throw new Error('This word exceeds the voice token limit.')
+  const cut = cuts.reduce((a, b) => Math.abs(a - middle) <= Math.abs(b - middle) ? a : b)
   const a = await synthesize(voice, text.slice(0, cut))
   const b = await synthesize(voice, text.slice(cut).trimStart())
   const samples = new Float32Array(a.samples.length + b.samples.length)
@@ -110,8 +114,11 @@ el('demo').onsubmit = event => {
 }
 
 function prepare(choice) {
-  choice.ready ??= loadEspeak(choice.voiceName)
-    .then(espeak => loadVoice(choice.language, espeak))
+  const signal = choice.controller.signal
+  choice.ready ??= (choice.voiceName
+    ? loadEspeak(choice.voiceName, {signal, selectedDictionaryOnly: true})
+    : Promise.resolve('text'))
+    .then(source => loadVoice(choice.language, source, {signal}))
     .then(voice => {
       if (choice !== current) {
         voice.release()
@@ -160,19 +167,17 @@ async function languages() {
   language.onchange = () => {
     ++generation
     finish()
-    current?.voice?.release()
-    const {language: code, voice: voiceName, text} = choices.find(item => item.language === language.value)
+    current?.controller.abort()
+    const {language: code, voice: voiceName, locale, text} = choices.find(item => item.language === language.value)
     // Swap in the new language's example, but keep anything the visitor typed.
     if (!field.value.trim() || field.value === current?.text) field.value = text
-    current = {language: code, voiceName, text}
-    field.lang = voiceName
+    current = {language: code, voiceName, text, controller: new AbortController()}
+    field.lang = locale || voiceName
     el('error').textContent = ''
-    if (code === 'eng') {
-      const choice = current
-      prepare(choice).then(voice => synthesize(voice, text))
-        .then(sample => { choice.sample = sample })
-        .catch(error => { if (choice === current) report(error) })
-    }
+    const choice = current
+    prepare(choice).then(async voice => {
+      if (code === 'eng') choice.sample = await synthesize(voice, text)
+    }).catch(error => { if (choice === current) report(error) })
   }
   language.onchange()
   speak.textContent = 'Play'

@@ -15,7 +15,7 @@ impl WebVoice {
     fn parser(&self) -> Result<&crate::Espeak, JsError> {
         self.0
             .espeak()
-            .ok_or_else(|| JsError::new("this voice reads yap grams"))
+            .ok_or_else(|| JsError::new("this voice requires a different front end"))
     }
 }
 
@@ -40,6 +40,11 @@ impl WebVoice {
     #[wasm_bindgen(getter)]
     pub fn espeak(&self) -> Option<String> {
         self.0.espeak().map(|e| e.spec.voice.clone())
+    }
+
+    #[wasm_bindgen(getter, js_name = textFrontend)]
+    pub fn text_frontend(&self) -> Option<String> {
+        self.0.text_frontend().map(String::from)
     }
 
     pub fn speak(&self, grams: &str, options_json: &str) -> Result<Vec<f32>, JsError> {

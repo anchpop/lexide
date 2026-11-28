@@ -1,4 +1,4 @@
-// CHROMIUM_PATH=/path/to/chromium pnpm test:browser /path/to/yap.voca [/path/to/espeak.voca]
+// CHROMIUM_PATH=/path/to/chromium pnpm test:browser /path/to/yap.voca [/path/to/espeak.voca [built-in-voice.voca ...]]
 // Serves the built package with the given voices standing in for the catalog's, then checks loading, OPFS caching,
 // speaking with every option, reproducibility, and (with an espeak voice) text through ../../web-espeak/dist.
 import assert from 'node:assert/strict'
@@ -7,10 +7,10 @@ import {readFile} from 'node:fs/promises'
 import {basename} from 'node:path'
 import {chromium} from 'playwright-core'
 
-const [yapPath, espeakPath] = process.argv.slice(2)
+const [yapPath, espeakPath, ...builtinPaths] = process.argv.slice(2)
 if (!yapPath) throw new Error('Supply an English yap .voca file')
 const hashOf = path => basename(path, '.voca')
-const files = new Map([[yapPath, espeakPath].filter(Boolean).map(p => ['/pkg/voices/' + basename(p), p])].flat())
+const files = new Map([yapPath, espeakPath, ...builtinPaths].filter(Boolean).map(p => ['/pkg/voices/' + basename(p), p]))
 const dist = new URL('../dist/', import.meta.url)
 // The catalog pins hashes; point it at the voices under test.
 const catalog = (await readFile(new URL('catalog.js', dist), 'utf8'))
@@ -130,6 +130,27 @@ try {
   assert.equal(await page.evaluate(() => crossOriginIsolated), false)
   await load()
   assert.ok(await page.evaluate(async grams => (await voice.speak(grams)).samples.length > 0, rows[0].grams))
+  await page.evaluate(() => voice.release())
+  assert.ok(!requests.some(path => path.startsWith('/pkg/frontend-')))
+  const selectedVoices = requests.filter(path => path.endsWith('.voca'))
+  for (const path of builtinPaths) {
+    const voicePath = '/pkg/voices/' + basename(path)
+    assert.ok(!selectedVoices.includes(voicePath), 'English loaded ' + voicePath)
+    const bundle = await readFile(path)
+    const {textFrontend} = JSON.parse(bundle.subarray(4, 4 + bundle.readUInt32LE()).toString())
+    assert.ok(textFrontend)
+    const start = requests.length
+    const audible = await page.evaluate(async lang => {
+      const {loadVoice} = await import('/pkg/index.js')
+      const voice = await loadVoice(lang, 'text')
+      try { return (await voice.speak('A2', {take: 0})).samples.some(x => Math.abs(x) > 0.001) }
+      finally { voice.release() }
+    }, textFrontend)
+    assert.ok(audible)
+    const assets = requests.slice(start).filter(path => path.includes('/frontend-') || path.endsWith('.voca'))
+    assert.deepEqual(assets.sort(), [voicePath, '/pkg/frontend-' + textFrontend + '.js', '/pkg/frontend-' + textFrontend + '_bg.wasm'].sort())
+    console.log(textFrontend, 'loaded only its voice and front end')
+  }
 } finally {
   await browser.close()
   server.close()

@@ -1,0 +1,58 @@
+Pizza TTS language front ends
+
+Pizza's Rust adapters and André's label rules are distributed under Apache-2.0.
+The Hindi and Mandarin implementations and the Japanese and Korean phone
+mappings were adapted from anchpop/g2p at ee4e3494cb78c8e84825995bf56d2b4109935f46.
+The following notices also apply to the embedded language assets.
+
+Hindi
+The transliteration, phonological features and logistic-regression weights
+come from Aryaman Arora's schwa-deletion Hindi model (MIT). The stress rules
+follow Roy (2017). See licenses/schwa-deletion.txt.
+https://github.com/aryamanarora/schwa-deletion/tree/master/hindi
+
+Mandarin
+The contextual polyphone network, weights and character vocabulary come from
+g2pM by Kyubyong Park and Seanie Lee (Apache-2.0). The IPA syllable table is
+adapted from Stefan Taubert's pinyin-to-ipa (MIT). The character/readings digest
+in src/mandarin/data/cedict.tsv is adapted from CC-CEDICT, via g2pM:
+definitions and traditional forms are omitted. Credit the CC-CEDICT contributors.
+Redistribute the adapted digest under CC BY-SA 4.0. CC BY-SA 3.0 also covers
+older CC-CEDICT releases. The segmenter's word list comes from spellings in
+validation-excluded Pizza training texts.
+https://github.com/kakaobrain/g2pM
+https://github.com/stefantaubert/pinyin-to-ipa
+https://www.mdbg.net/chinese/dictionary?page=cc-cedict
+
+Japanese
+JPreprocess 0.15 and its OpenJTalk pronunciation and accent rules are BSD
+3-Clause. src/japanese.tsv contains selected NAIST-JDIC entries with observed
+frequencies. The Nara Institute of Science and Technology, UniDic Consortium
+and other upstream dictionary notices are reproduced in licenses/NAIST.txt.
+https://github.com/jpreprocess/jpreprocess
+https://open-jtalk.sourceforge.net/
+
+Korean
+The Rust front end uses Hangul pronunciations generated offline by g2pk2
+0.0.3 (Apache-2.0) with mecab-ko 1.0.2 and mecab-ko-dic 1.0.0. The input
+is a list of unannotated word spellings. Only changed spellings are stored.
+The Korean morphological analyzer and dictionary run in the dictionary
+builder. MeCab is by Taku Kudo and Nippon Telegraph and Telephone Corporation,
+with BSD, LGPL and GPL options. Yongwoon Lee and Yungho Yu created the
+Apache-2.0 Korean dictionary packaged by Luminoso. The pinned Python
+adapter is pymecab-ko. The runtime uses its own Hangul sound-change rules.
+https://github.com/NoUnique/pymecab-ko
+https://github.com/tenebo/g2pk2
+https://github.com/Kyubyong/g2pK
+https://github.com/LuminosoInsight/mecab-ko-dic
+
+Thai
+src/tha.tsv is a modified extract of pronunciations contributed to English
+Wiktionary, distributed under CC BY-SA 4.0. Attributions for individual
+entries are in their Wiktionary page histories. Tatu Ylonen's Wiktextract and
+Kaikki.org supplied the machine-readable extract. Changes include retaining
+one reading, adding syllable entries, mapping IPA and tone contours into the
+voice inventory, and adding segmentation counts from Pizza training spellings.
+https://en.wiktionary.org/wiki/Wiktionary:Copyrights
+https://kaikki.org/dictionary/Thai/index.html
+https://creativecommons.org/licenses/by-sa/4.0/

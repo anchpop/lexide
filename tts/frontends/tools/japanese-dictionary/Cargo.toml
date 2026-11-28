@@ -1,0 +1,8 @@
+[package]
+name = "pizza-naist-dictionary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+jpreprocess = { version = "=0.15.0", features = ["naist-jdic"] }

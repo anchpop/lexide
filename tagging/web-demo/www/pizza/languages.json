@@ -6,5 +6,10 @@
   {"name": "Spanish (Spain)", "language": "spa-es", "voice": "es", "text": "El tren sale de la estación a las cinco.", "available": true},
   {"name": "Spanish (Latin America)", "language": "spa", "voice": "es-419", "text": "El último tren sale al atardecer.", "available": true},
   {"name": "Portuguese (Brazil)", "language": "por", "voice": "pt-br", "text": "O trem chega daqui a cinco minutos.", "available": true},
-  {"name": "Russian", "language": "rus", "voice": "ru", "text": "Поезд уходит через пять минут.", "available": true}
+  {"name": "Russian", "language": "rus", "voice": "ru", "text": "Поезд уходит через пять минут.", "available": true},
+  {"name": "Hindi", "language": "hin", "locale": "hi", "text": "आप ऐसा क्यों कह रही हैं?", "available": true},
+  {"name": "Mandarin Chinese", "language": "zho-hans", "locale": "zh-Hans", "text": "还有谁要吃东西吗？", "available": true},
+  {"name": "Japanese", "language": "jpn", "locale": "ja", "text": "うちの犬と猫は仲良くやっている。", "available": true},
+  {"name": "Korean", "language": "kor", "locale": "ko", "text": "이야기를 마저 들어보자.", "available": true},
+  {"name": "Thai", "language": "tha", "locale": "th", "text": "เรายังไม่เปิดให้บริการค่ะ", "available": true}
 ]
