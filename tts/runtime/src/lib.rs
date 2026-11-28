@@ -12,6 +12,7 @@ mod math;
 mod ops;
 mod proto;
 mod sampler;
+mod simd;
 mod tensor;
 mod voice;
 #[cfg(feature = "web")]

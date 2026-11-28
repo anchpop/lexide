@@ -1,18 +1,46 @@
-//! C += A·B with A packed in MR-row panels and B in NR-column panels, the layout the microkernel streams.
-//! Plain Rust on fixed-size arrays: LLVM turns the microkernel into simd128 (wasm), NEON or SSE.
+//! C += A·B with A packed in MR-row panels and B in NR-column panels, the layout the microkernel streams. The
+//! microkernel is written once on `Lanes`; each target picks the widest vectors it has and the tile that fills
+//! its registers.
 
-pub const MR: usize = 4;
-pub const NR: usize = 8;
-/// Blocks of B are KC×NC (256 KiB, in L2) while each A panel's KC slice (4 KiB) sits in L1.
+use crate::simd::{F4, Lanes};
+
+/// Blocks of B are KC×NC (in L2) while each A panel's KC slice sits in L1.
 const KC: usize = 256;
 const NC: usize = 256;
 
+/// The tile in rows of A by columns of B. On x86-64 it depends on whether the CPU has AVX2 and FMA, so packing
+/// asks at run time.
+#[derive(Clone, Copy)]
+pub struct Tile {
+    pub mr: usize,
+    pub nr: usize,
+}
+
+#[cfg(target_arch = "x86_64")]
+fn avx() -> bool {
+    std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
+}
+
+/// 16 ymm registers: 6×16 keeps 12 accumulators, two B vectors and a broadcast. 16 xmm (SSE2, simd128): 4×8.
+/// 32 NEON registers: 8×12 keeps 24 accumulators, three B vectors and a broadcast.
+pub fn tile() -> Tile {
+    #[cfg(target_arch = "x86_64")]
+    if avx() {
+        return Tile { mr: 6, nr: 16 };
+    }
+    #[cfg(target_arch = "aarch64")]
+    return Tile { mr: 8, nr: 12 };
+    #[allow(unreachable_code)]
+    Tile { mr: 4, nr: 8 }
+}
+
 /// A as `[ceil(m/MR)][k][MR]`, zero-padded.
 pub fn pack_a(m: usize, k: usize, at: impl Fn(usize, usize) -> f32) -> Vec<f32> {
-    let mut out = Vec::with_capacity(m.div_ceil(MR) * k * MR);
-    for p in (0..m).step_by(MR) {
+    let mr = tile().mr;
+    let mut out = Vec::with_capacity(m.div_ceil(mr) * k * mr);
+    for p in (0..m).step_by(mr) {
         for c in 0..k {
-            out.extend((p..p + MR).map(|r| if r < m { at(r, c) } else { 0.0 }));
+            out.extend((p..p + mr).map(|r| if r < m { at(r, c) } else { 0.0 }));
         }
     }
     out
@@ -20,10 +48,11 @@ pub fn pack_a(m: usize, k: usize, at: impl Fn(usize, usize) -> f32) -> Vec<f32> 
 
 /// A whole k×n B as `[ceil(n/NR)][k][NR]`, zero-padded (for constant weights).
 pub fn pack_b(k: usize, n: usize, at: impl Fn(usize, usize) -> f32) -> Vec<f32> {
-    let mut out = Vec::with_capacity(n.div_ceil(NR) * k * NR);
-    for q in (0..n).step_by(NR) {
+    let nr = tile().nr;
+    let mut out = Vec::with_capacity(n.div_ceil(nr) * k * nr);
+    for q in (0..n).step_by(nr) {
         for r in 0..k {
-            out.extend((q..q + NR).map(|c| if c < n { at(r, c) } else { 0.0 }));
+            out.extend((q..q + nr).map(|c| if c < n { at(r, c) } else { 0.0 }));
         }
     }
     out
@@ -34,7 +63,8 @@ pub fn pack_b(k: usize, n: usize, at: impl Fn(usize, usize) -> f32) -> Vec<f32> 
 pub type Row<'a> = &'a dyn Fn(usize) -> (&'a [f32], isize);
 
 /// Rows `k0..k0+k`, columns `j0..j0+n` of B in panel layout, writing every element (zeros included).
-fn pack_rows(k0: usize, k: usize, j0: usize, n: usize, out: &mut Vec<f32>, row: Row) {
+#[inline(always)]
+fn pack_rows<const NR: usize>(k0: usize, k: usize, j0: usize, n: usize, out: &mut Vec<f32>, row: Row) {
     out.resize(n.div_ceil(NR) * k * NR, 0.0);
     for r in 0..k {
         let (src, offset) = row(k0 + r);
@@ -46,11 +76,7 @@ fn pack_rows(k0: usize, k: usize, j0: usize, n: usize, out: &mut Vec<f32>, row: 
             } else {
                 for (c, d) in dst.iter_mut().enumerate() {
                     let i = start + c as isize;
-                    *d = if c < cols && (0..src.len() as isize).contains(&i) {
-                        src[i as usize]
-                    } else {
-                        0.0
-                    };
+                    *d = if c < cols && (0..src.len() as isize).contains(&i) { src[i as usize] } else { 0.0 };
                 }
             }
         }
@@ -64,19 +90,44 @@ pub enum B<'a> {
     Rows(Row<'a>),
 }
 
-/// `c[r * ldc + j] += sum_k A[r][k] * B[k][j]` for an m×n block of C.
+/// `c[r * ldc + j] += sum_k A[r][k] * B[k][j]` for an m×n block of C, A and B packed for `tile()`.
 #[inline(never)]
 pub fn gemm(m: usize, n: usize, k: usize, a: &[f32], b: B, c: &mut [f32], ldc: usize) {
+    #[cfg(target_arch = "x86_64")]
+    if avx() {
+        // SAFETY: the CPU has AVX2 and FMA.
+        return unsafe { gemm_avx(m, n, k, a, b, c, ldc) };
+    }
+    #[cfg(target_arch = "aarch64")]
+    return blocked::<F4, 8, 3, 12>(m, n, k, a, b, c, ldc);
+    #[allow(unreachable_code)]
+    blocked::<F4, 4, 2, 8>(m, n, k, a, b, c, ldc)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+fn gemm_avx(m: usize, n: usize, k: usize, a: &[f32], b: B, c: &mut [f32], ldc: usize) {
+    blocked::<crate::simd::F8, 6, 2, 16>(m, n, k, a, b, c, ldc)
+}
+
+/// The blocked loop for a tile of MR rows by V vectors of L (NR = V * L::N columns).
+#[inline(always)]
+fn blocked<L: Lanes, const MR: usize, const V: usize, const NR: usize>(
+    m: usize, n: usize, k: usize, a: &[f32], b: B, c: &mut [f32], ldc: usize,
+) {
+    debug_assert_eq!(NR, V * L::N);
     let mut buf = vec![];
-    for j0 in (0..n).step_by(NC) {
-        let cols = NC.min(n - j0);
+    // Whole panels per block, so a block of prepacked B starts on a panel boundary.
+    let nc = NC / NR * NR;
+    for j0 in (0..n).step_by(nc) {
+        let cols = nc.min(n - j0);
         for k0 in (0..k).step_by(KC) {
             let kc = KC.min(k - k0);
             // Where panel q's rows k0..k0+kc start, and the distance between panels.
             let (block, start, stride) = match b {
                 B::Packed(all) => (&all[j0 * k..], k0 * NR, k * NR),
                 B::Rows(row) => {
-                    pack_rows(k0, kc, j0, cols, &mut buf, row);
+                    pack_rows::<NR>(k0, kc, j0, cols, &mut buf, row);
                     (&buf[..], 0, kc * NR)
                 }
             };
@@ -85,7 +136,7 @@ pub fn gemm(m: usize, n: usize, k: usize, a: &[f32], b: B, c: &mut [f32], ldc: u
                 let rows = MR.min(m - p * MR);
                 for q in 0..cols.div_ceil(NR) {
                     let mut acc = [[0f32; NR]; MR];
-                    micro(a, &block[q * stride + start..][..kc * NR], &mut acc);
+                    micro::<L, MR, V, NR>(a, &block[q * stride + start..][..kc * NR], &mut acc);
                     let j = j0 + q * NR;
                     for (r, acc) in acc.iter().enumerate().take(rows) {
                         let row = &mut c[(p * MR + r) * ldc + j..];
@@ -99,56 +150,21 @@ pub fn gemm(m: usize, n: usize, k: usize, a: &[f32], b: B, c: &mut [f32], ldc: u
     }
 }
 
-/// LLVM leaves the generic kernel scalar on wasm (its SLP cost model rejects the splats), so spell it out.
-#[cfg(target_arch = "wasm32")]
 #[inline(always)]
-fn micro(a: &[f32], b: &[f32], acc: &mut [[f32; NR]; MR]) {
-    use std::arch::wasm32::*;
-    // SAFETY: a valid f32 reference.
-    let v128_load32_splat_ref = |x: &f32| unsafe { v128_load32_splat((x as *const f32).cast()) };
-    let mut c = [[f32x4_splat(0.0); 2]; MR];
+fn micro<L: Lanes, const MR: usize, const V: usize, const NR: usize>(a: &[f32], b: &[f32], acc: &mut [[f32; NR]; MR]) {
+    let mut c = [[L::zero(); V]; MR];
     for (a, b) in a.chunks_exact(MR).zip(b.chunks_exact(NR)) {
-        // SAFETY: chunks_exact guarantees NR = 8 floats; v128_load has no alignment requirement.
-        let (b0, b1) = unsafe {
-            (
-                v128_load(b.as_ptr().cast()),
-                v128_load(b.as_ptr().add(4).cast()),
-            )
-        };
+        let bv: [L; V] = std::array::from_fn(|i| L::load(&b[i * L::N..]));
         for (a, c) in a.iter().zip(&mut c) {
-            // A load-splat, so engines can emit a single broadcast load.
-            let x = v128_load32_splat_ref(a);
-            c[0] = f32x4_add(c[0], f32x4_mul(x, b0));
-            c[1] = f32x4_add(c[1], f32x4_mul(x, b1));
+            let x = L::broadcast(a);
+            for (c, &b) in c.iter_mut().zip(&bv) {
+                *c = x.mul_add(b, *c);
+            }
         }
     }
     for (acc, c) in acc.iter_mut().zip(c) {
-        // SAFETY: each row of acc is NR = 8 floats.
-        unsafe {
-            v128_store(acc.as_mut_ptr().cast(), c[0]);
-            v128_store(acc.as_mut_ptr().add(4).cast(), c[1]);
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[inline(always)]
-fn micro(a: &[f32], b: &[f32], acc: &mut [[f32; NR]; MR]) {
-    for (a, b) in a.chunks_exact(MR).zip(b.chunks_exact(NR)) {
-        let a: &[f32; MR] = a.try_into().unwrap();
-        let b: &[f32; NR] = b.try_into().unwrap();
-        for r in 0..MR {
-            for c in 0..NR {
-                // Fused where the target has it in hardware (NEON on iOS); a libm call otherwise.
-                #[cfg(any(target_arch = "aarch64", target_feature = "fma"))]
-                {
-                    acc[r][c] = a[r].mul_add(b[c], acc[r][c]);
-                }
-                #[cfg(not(any(target_arch = "aarch64", target_feature = "fma")))]
-                {
-                    acc[r][c] += a[r] * b[c];
-                }
-            }
+        for (i, c) in c.into_iter().enumerate() {
+            c.store(&mut acc[i * L::N..]);
         }
     }
 }
@@ -184,6 +200,39 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    /// The baseline tile on x86-64, which AVX2 machines (like CI's) otherwise never run, and the NEON tile shape.
+    #[test]
+    fn baseline_tile_matches_naive() {
+        let (m, n, k) = (7usize, 300, 300);
+        let a: Vec<f32> = (0..m * k).map(|i| (i % 7) as f32 - 3.0).collect();
+        let b: Vec<f32> = (0..k * n).map(|i| (i % 5) as f32 * 0.5).collect();
+        let packed: Vec<f32> = (0..m.div_ceil(4))
+            .flat_map(|p| (0..k).flat_map(move |c| (p * 4..p * 4 + 4).map(move |r| (r, c))))
+            .map(|(r, c)| if r < m { a[r * k + c] } else { 0.0 })
+            .collect();
+        let row = |r: usize| (&b[r * n..][..n], 0);
+        let mut c = vec![0.0; m * n];
+        blocked::<F4, 4, 2, 8>(m, n, k, &packed, B::Rows(&row), &mut c, n);
+        // And the NEON tile's 12-wide panels, which don't divide the 256-column block, on prepacked B.
+        let packed: Vec<f32> = (0..m.div_ceil(8))
+            .flat_map(|p| (0..k).flat_map(move |c| (p * 8..p * 8 + 8).map(move |r| (r, c))))
+            .map(|(r, c)| if r < m { a[r * k + c] } else { 0.0 })
+            .collect();
+        let wide: Vec<f32> = (0..n.div_ceil(12))
+            .flat_map(|q| (0..k).flat_map(move |r| (q * 12..q * 12 + 12).map(move |j| (r, j))))
+            .map(|(r, j)| if j < n { b[r * n + j] } else { 0.0 })
+            .collect();
+        let mut wide_c = vec![0.0; m * n];
+        blocked::<F4, 8, 3, 12>(m, n, k, &packed, B::Packed(&wide), &mut wide_c, n);
+        assert!(c.iter().zip(&wide_c).all(|(x, y)| (x - y).abs() <= 1e-3 * x.abs().max(1.0)));
+        for r in 0..m {
+            for j in 0..n {
+                let want: f32 = (0..k).map(|i| a[r * k + i] * b[i * n + j]).sum();
+                assert!((c[r * n + j] - want).abs() <= 1e-3 * want.abs().max(1.0), "{r},{j}");
             }
         }
     }

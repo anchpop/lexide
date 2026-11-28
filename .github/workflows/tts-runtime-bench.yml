@@ -1,0 +1,62 @@
+name: TTS runtime benchmark
+
+on:
+  push:
+    branches: [tts-runtime-neon]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # bash -eo pipefail, so a failing benchmark isn't hidden behind tee.
+    shell: bash
+
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, ubuntu-24.04-arm, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    env:
+      # The kernels this branch replaces, for the before column.
+      BASELINE: 7134359f805accdfc04c527bb1d41d6a365b5bd5
+      VOICE: https://anchpop.github.io/lexide/pizza/lexide-speech/voices/a4089dd8d3321da8902a64f57b4d8d7d90bb3461f96af4e54ce5480d2de0ceb6.voca
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: pip install onnxruntime numpy
+      - name: Test
+        working-directory: tts/runtime
+        run: cargo test --release
+      - name: Build before and after
+        run: |
+          git worktree add --detach ../before "$BASELINE"
+          (cd ../before/tts/runtime && cargo build --release --example trace)
+          (cd tts/runtime && cargo build --release --example trace)
+      - name: Benchmark
+        run: |
+          curl -sfL -o voice.voca "$VOICE"
+          python tts/runtime/tests/bench.py voice.voca bench \
+            before=../before/tts/runtime/target/release/examples/trace \
+            after=tts/runtime/target/release/examples/trace | tee table.md
+          { echo "## ${{ matrix.runner }} ($(uname -m))"; echo; cat table.md; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Profile
+        working-directory: tts/runtime
+        run: |
+          cargo run -q --release --example profile -- ../../voice.voca ../../bench/requests.json | tee profile.txt
+          { echo; echo '```'; cat profile.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bench-${{ matrix.runner }}
+          path: |
+            table.md
+            bench/parity.txt
+            bench/*/native.json
