@@ -110,21 +110,19 @@ impl Conv {
                         // Row (i, kk) of the im2col matrix is input row i shifted by kk * d - p0; strided convs copy
                         // it out.
                         let shift = |r: usize| ((r % k) * d) as isize - p0 as isize;
-                        let cols: Vec<f32> = if s == 1 {
-                            vec![]
-                        } else {
-                            (0..self.cin_g * k)
-                                .flat_map(|r| (0..to).map(move |j| (r, j)))
-                                .map(|(r, j)| {
-                                    let p = (j * s) as isize + shift(r);
-                                    if (0..t as isize).contains(&p) {
-                                        xg[(r / k) * t + p as usize]
-                                    } else {
-                                        0.0
-                                    }
-                                })
-                                .collect()
-                        };
+                        let mut cols: Vec<f32> = vec![];
+                        if s > 1 {
+                            cols.reserve(self.cin_g * k * to);
+                            for r in 0..self.cin_g * k {
+                                let (src, shift) = (&xg[(r / k) * t..][..t], shift(r));
+                                // Outputs whose tap lands inside the input, as in `depthwise`.
+                                let lo = ((-shift).max(0) as usize).div_ceil(s).min(to);
+                                let hi = ((t as isize - shift).max(0) as usize).div_ceil(s).clamp(lo, to);
+                                cols.extend(std::iter::repeat_n(0.0, lo));
+                                cols.extend((lo..hi).map(|j| src[(j as isize * s as isize + shift) as usize]));
+                                cols.extend(std::iter::repeat_n(0.0, to - hi));
+                            }
+                        }
                         let row = |r: usize| {
                             if s == 1 {
                                 (&xg[(r / k) * t..][..t], shift(r))
