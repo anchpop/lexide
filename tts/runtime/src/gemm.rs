@@ -237,6 +237,50 @@ mod tests {
         }
     }
 
+    #[inline(always)]
+    fn tile_speed<L: Lanes, const MR: usize, const V: usize, const NR: usize>() -> String {
+        let mut out = String::new();
+        for (m, n, k) in [(448usize, 521usize, 1344usize), (36, 8337, 396), (72, 2084, 504)] {
+            let a: Vec<f32> = (0..m.div_ceil(MR) * k * MR).map(|i| (i % 7) as f32 * 1e-3).collect();
+            let b: Vec<f32> = (0..k * n).map(|i| (i % 5) as f32 * 1e-3).collect();
+            let row = |r: usize| (&b[r * n..][..n], 0);
+            let mut c = vec![0f32; m * n];
+            let t = std::time::Instant::now();
+            for _ in 0..5 {
+                blocked::<L, MR, V, NR>(m, n, k, &a, B::Rows(&row), &mut c, n);
+            }
+            out += &format!(" {:5.1}", 10.0 * (m * n * k) as f64 / t.elapsed().as_secs_f64() / 1e9);
+        }
+        out
+    }
+
+    /// GFLOP/s of candidate tiles on this machine (big, 36-channel and 72-channel conv shapes).
+    #[test]
+    #[ignore]
+    fn tiles() {
+        eprintln!("4x8   {}", tile_speed::<F4, 4, 2, 8>());
+        eprintln!("8x8   {}", tile_speed::<F4, 8, 2, 8>());
+        eprintln!("4x16  {}", tile_speed::<F4, 4, 4, 16>());
+        eprintln!("6x16  {}", tile_speed::<F4, 6, 4, 16>());
+        eprintln!("8x12  {}", tile_speed::<F4, 8, 3, 12>());
+        eprintln!("12x8  {}", tile_speed::<F4, 12, 2, 8>());
+        #[cfg(target_arch = "x86_64")]
+        if avx() {
+            // SAFETY: the CPU has AVX2 and FMA.
+            unsafe { avx_tiles() }
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    fn avx_tiles() {
+        use crate::simd::F8;
+        eprintln!("avx 4x16  {}", tile_speed::<F8, 4, 2, 16>());
+        eprintln!("avx 6x16  {}", tile_speed::<F8, 6, 2, 16>());
+        eprintln!("avx 4x24  {}", tile_speed::<F8, 4, 3, 24>());
+        eprintln!("avx 8x8   {}", tile_speed::<F8, 8, 1, 8>());
+    }
+
     #[test]
     #[ignore]
     fn speed() {

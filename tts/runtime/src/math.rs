@@ -138,7 +138,8 @@ pub fn cos(x: &mut [f32]) {
 
 fn trig(x: &mut [f32], shift: i32, exact: fn(f32) -> f32) {
     let beyond = |v: f32| v.is_nan() || v.abs() > TRIG_LIMIT;
-    let big = x.iter().any(|&v| beyond(v));
+    // A fold rather than any(): branch-free, so it vectorizes.
+    let big = x.iter().fold(false, |b, &v| b | beyond(v));
     let original = if big { x.to_vec() } else { vec![] };
     each(x, |v| sin4(v, shift));
     for (v, &o) in x.iter_mut().zip(&original) {
@@ -229,6 +230,28 @@ mod tests {
                 (g[i] - 1.0 / (1.0 + libm::expf(-x))).abs() < 2e-7,
                 "sigmoid {x}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    #[test]
+    #[ignore]
+    fn speed() {
+        let mut x: Vec<f32> = (0..1 << 20).map(|i| (i as f32 * 0.37).sin() * 3.0).collect();
+        fn square(x: &mut [f32]) {
+            super::each(x, |v| v.mul(v))
+        }
+        fn sin_only(x: &mut [f32]) {
+            super::each(x, |v| super::sin4(v, 0))
+        }
+        for (name, f) in [("sin", super::sin as fn(&mut [f32])), ("exp", super::exp), ("tanh", super::tanh), ("square", square), ("sin4", sin_only)] {
+            let t = std::time::Instant::now();
+            for _ in 0..20 {
+                f(&mut x);
+            }
+            eprintln!("{name}: {:.2} ns/elem", t.elapsed().as_secs_f64() / 20.0 / x.len() as f64 * 1e9);
         }
     }
 }
