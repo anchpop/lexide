@@ -123,6 +123,18 @@ export class Voice {
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
     }
+    /**
+     * @returns {string | undefined}
+     */
+    get textFrontend() {
+        const ret = wasm.voice_textFrontend(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
     warmup() {
         const ret = wasm.voice_warmup(this.__wbg_ptr);
         if (ret[1]) {

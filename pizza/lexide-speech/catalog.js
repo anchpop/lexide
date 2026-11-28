@@ -10,4 +10,9 @@ export const voices = new Map([
     ['spa/espeak', '2cd5130b0222edefa1e321de443a5b19a398fbf2e5f3fdece507b07b83e51aec'],
     ['por/espeak', '228c5674c615718912a2c8804608d068282f4360bc4c699f43f428e5b3ace954'],
     ['rus/espeak', '5eb0a8fdea089a654e09f7f6ceb437d7aa14459900dc2c26e5d323856bee905a'],
+    ['hin/text', 'e31a9828c34b5243864d0afc6a2a0192f20dd9094f29af9430549140d7f5911f'],
+    ['zho-hans/text', '5331e1fa7f2ab353a3c5b3114833afc5733ac6e24f5328158c2404615b69968f'],
+    ['jpn/text', '39f5fdf6b8ca606194ba9e7ec0bba3fbe2a68ee0d7a20d3ce59091acd5cc0445'],
+    ['kor/text', '7fac68e173e9caac06639df8b9fd20efdb5b0e18ab9817e76372c34f7cb221f3'],
+    ['tha/text', '2fb2a457e5cc48626c19c73a5449ea87c8e7fdc556446b54babb3c8bd49a3976'],
 ]);

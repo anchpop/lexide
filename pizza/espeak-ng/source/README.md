@@ -15,7 +15,8 @@ await english.speak('Hello, can you hear me?')
 newlines, for `espeak-ng -v en-us -q --ipa --sep=_ -- "$text"`.
 The speech package splits punctuation and parses that trace. The browser
 fetches additional dictionaries on first use, including for language switches
-within a stretch. Supported voice names are `en-us` (default), `it`, `fr-fr`,
+within a stretch. Pass `{selectedDictionaryOnly: true, signal}` to limit dictionary
+requests to the selected voice and cancel outstanding lookups on release. Supported voice names are `en-us` (default), `it`, `fr-fr`,
 `de`, `es`, `es-419`, `pt-br`, and `ru`.
 
 ## Build

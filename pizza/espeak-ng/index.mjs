@@ -3,14 +3,16 @@ import createModule from './espeak.mjs'
 
 const voices = new Set(['en-us', 'it', 'fr-fr', 'de', 'es', 'es-419', 'pt-br', 'ru'])
 
-export async function loadEspeak(voice = 'en-us') {
+export async function loadEspeak(voice = 'en-us', {signal, selectedDictionaryOnly = false} = {}) {
+  signal?.throwIfAborted()
   if (!voices.has(voice)) throw new RangeError(`Unsupported espeak voice: ${voice}`)
   let fetchError
   const mod = await createModule({
     async loadDictionary(language) {
+      if (selectedDictionaryOnly && language !== voice.split('-')[0]) return 0
       const name = language + '_dict'
       try {
-        const response = await fetch(new URL(name, import.meta.url))
+        const response = await fetch(new URL(name, import.meta.url), {signal})
         if (!response.ok) throw new Error(`Loading ${name}: HTTP ${response.status}`)
         mod.FS.writeFile('/espeak-ng-data/' + name, new Uint8Array(await response.arrayBuffer()))
         return 1
@@ -21,11 +23,13 @@ export async function loadEspeak(voice = 'en-us') {
     },
   })
 
+  signal?.throwIfAborted()
   const status = await mod.ccall('initialize', 'number', ['string'], [voice], {async: true})
   if (fetchError) throw fetchError
   if (status) throw new Error(`Initializing espeak ${voice}: ${status}`)
 
   async function translate(text) {
+    signal?.throwIfAborted()
     if (text.includes('\0')) throw new TypeError('espeak text contains NUL')
     fetchError = undefined
     // Text can be larger than the ccall string argument's temporary stack.
