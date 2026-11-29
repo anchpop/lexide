@@ -238,6 +238,9 @@ fn winograd(
 
 fn conv(node: &Node, c: &[Option<&Tensor>]) -> Prepared {
     let w = constant(c, 1, "Conv weights")?;
+    if w.shape.len() == 4 {
+        return super::conv2d::prepare(node, c, w);
+    }
     let &[cout, cin_g, k] = &w.shape[..] else {
         return Err(format!("weights {:?}: only 1-D is supported", w.shape));
     };
@@ -769,7 +772,41 @@ pub fn prepare(node: &Node, c: &[Option<&Tensor>]) -> Prepared {
     let keep = node.int("keepdims", 1) != 0;
     let noop = node.int("noop_with_empty_axes", 0) != 0;
     match node.op.as_str() {
-        "Conv" => conv(node, c),
+        "Conv" | "ReflectDepthwise7" | "ZeroDepthwise7" => conv(node, c),
+        "WavePointwise" => Ok(Some((super::wave::prepare(node, c), true))),
+        "SpatialLayerNorm" => {
+            let eps = node.float("epsilon", 1e-6);
+            plain(one(move |mut a| {
+                let x = a.take(0);
+                let shape = x.shape.clone();
+                let (c, plane) = (shape[1], shape[2] * shape[3]);
+                let (scale, bias) = (a.get(1).f32(), a.get(2).f32());
+                let mut v = x.into_vec::<f32>();
+                for batch in v.chunks_exact_mut(c * plane) {
+                    let (mean, var) = super::wave::moments(batch);
+                    let inv = (var + eps).sqrt().recip();
+                    for (i, row) in batch.chunks_exact_mut(plane).enumerate() {
+                        let gain = scale[i] * inv;
+                        row.iter_mut()
+                            .for_each(|x| *x = (*x - mean) * gain + bias[i]);
+                    }
+                }
+                Tensor::new(shape, v)
+            }))
+        }
+        "ReduceMean" => {
+            let attr_axes = node.ints("axes").map(<[i64]>::to_vec);
+            plain(one(move |a| {
+                let x = a.get(0);
+                let axes = a.ints(1).or_else(|| attr_axes.clone());
+                let mut out = reduce(x, axes, keep, noop, 0f32, |x, y| x + y);
+                let factor = out.len() as f32 / x.len() as f32;
+                let shape = std::mem::take(&mut out.shape);
+                let mut values = out.into_vec::<f32>();
+                values.iter_mut().for_each(|v| *v *= factor);
+                Tensor::new(shape, values)
+            }))
+        }
         "ConvTranspose" => conv_transpose(node, c),
         "MatMul" => matmul(c),
         "Gemm" => gemm_op(node, c),
@@ -903,6 +940,77 @@ mod tests {
             assert_eq!(y[0].shape, [1, cout, want.len() / cout]);
             for (a, b) in y[0].f32().iter().zip(&want) {
                 assert!((a - b).abs() < 1e-4, "{a} vs {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn spatial_conv_handles_batches_edges_and_partial_tiles() {
+        let (batch, ci, h, t) = (2, 3, 4, 19);
+        let x = Tensor::new(
+            vec![batch, ci, h, t],
+            (0..batch * ci * h * t)
+                .map(|i| ((i * 37 % 53) as f32 - 26.) / 17.)
+                .collect::<Vec<_>>(),
+        );
+        for (op, k, co, groups) in [
+            ("Conv", 1, 5, 1),
+            ("ReflectDepthwise7", 7, ci, ci),
+            ("ZeroDepthwise7", 7, ci, ci),
+        ] {
+            let channels = ci / groups;
+            let w = Tensor::new(
+                vec![co, channels, k, k],
+                (0..co * channels * k * k)
+                    .map(|i| ((i * 13 % 23) as f32 - 11.) / 9.)
+                    .collect::<Vec<_>>(),
+            );
+            let bias = Tensor::new(
+                vec![co],
+                (0..co).map(|i| i as f32 * 0.25).collect::<Vec<_>>(),
+            );
+            let y = run(
+                op,
+                vec![("group", Attr::Int(groups as i64))],
+                vec![Some(x.clone()), Some(w.clone()), Some(bias.clone())],
+            )
+            .remove(0);
+            assert_eq!(y.shape, [batch, co, h, t]);
+            let coord = |pos: i64, len: usize| {
+                if (0..len as i64).contains(&pos) {
+                    Some(pos as usize)
+                } else if op == "ReflectDepthwise7" {
+                    Some(if pos < 0 {
+                        -pos
+                    } else {
+                        2 * (len as i64 - 1) - pos
+                    } as usize)
+                } else {
+                    None
+                }
+            };
+            for b in 0..batch {
+                for o in 0..co {
+                    for r in 0..h {
+                        for j in 0..t {
+                            let mut want = bias.f32()[o];
+                            for c in 0..channels {
+                                for u in 0..k {
+                                    for v in 0..k {
+                                        let rr = coord((r + u) as i64 - (k / 2) as i64, h);
+                                        let jj = coord((j + v) as i64 - (k / 2) as i64, t);
+                                        if let (Some(rr), Some(jj)) = (rr, jj) {
+                                            let ic = o / (co / groups) * channels + c;
+                                            want += x.f32()[((b * ci + ic) * h + rr) * t + jj]
+                                                * w.f32()[((o * channels + c) * k + u) * k + v];
+                                        }
+                                    }
+                                }
+                            }
+                            assert!((want - y.f32()[((b * co + o) * h + r) * t + j]).abs() < 1e-4);
+                        }
+                    }
+                }
             }
         }
     }

@@ -233,6 +233,11 @@ pub fn prepare(node: &Node) -> Option<Kernel> {
         "Exp" => one(|mut a| map_slice(a.take(0), math::exp)),
         "Sigmoid" => one(|mut a| map_slice(a.take(0), math::sigmoid)),
         "Tanh" => one(|mut a| map_slice(a.take(0), math::tanh)),
+        "Relu" => one(|mut a| map_slice(a.take(0), math::relu)),
+        "Gelu" if node.str("approximate", "none") == "none" => {
+            one(|mut a| map_slice(a.take(0), math::gelu))
+        }
+        "Pow" => one(|a| binary::<f32, f32, f32>(a.get(0), a.get(1), f32::powf)),
         "Erf" => one(|mut a| map_slice(a.take(0), math::erf)),
         "Log" => one(|mut a| float!(a.take(0), x => x.ln())),
         "Sqrt" => one(|mut a| float!(a.take(0), x => x.sqrt())),

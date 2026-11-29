@@ -1,9 +1,11 @@
 //! Kernels by ONNX op name. `prepare` reads a node's attributes (and its constant operands) once at load and
 //! returns the closure that runs it.
 
+mod conv2d;
 mod elementwise;
 mod nn;
 mod shape;
+mod wave;
 
 use crate::proto::Node;
 use crate::tensor::Tensor;

@@ -27,24 +27,36 @@ struct Step {
 
 impl Graph {
     pub fn load(bytes: &[u8]) -> Result<Graph, String> {
-        let model = proto::parse(bytes)?;
+        let mut model = proto::parse(bytes)?;
+        let mut known: HashMap<_, _> = model.initializers.into_iter().collect();
+        let mut dynamic = Vec::new();
+        for node in model.nodes {
+            let constants: Vec<_> = node.inputs.iter().map(|s| known.get(s)).collect();
+            if node
+                .inputs
+                .iter()
+                .zip(&constants)
+                .all(|(s, c)| s.is_empty() || c.is_some())
+            {
+                let (kernel, _) =
+                    ops::prepare(&node, &constants).map_err(|e| format!("{}: {e}", node.op))?;
+                let folded = kernel(Args(constants.into_iter().map(|t| t.cloned()).collect()));
+                known.extend(node.outputs.into_iter().zip(folded));
+            } else {
+                dynamic.push(node);
+            }
+        }
+        model.nodes = crate::fusion::fuse(dynamic, &model.outputs, &known);
         let mut ids: HashMap<String, usize> = HashMap::new();
         fn id(ids: &mut HashMap<String, usize>, name: &str) -> usize {
             let n = ids.len();
             *ids.entry(name.to_string()).or_insert(n)
         }
-        let mut known: HashMap<usize, Tensor> = HashMap::new();
-        for (name, t) in model.initializers {
-            known.insert(id(&mut ids, &name), t);
-        }
         // Older exporters also list initializers as graph inputs.
-        let fed: Vec<String> = model
+        let inputs = model
             .inputs
             .into_iter()
-            .filter(|n| !ids.contains_key(n))
-            .collect();
-        let inputs = fed
-            .into_iter()
+            .filter(|n| !known.contains_key(n))
             .map(|n| (id(&mut ids, &n), n))
             .map(|(i, n)| (n, i))
             .collect();
@@ -56,21 +68,9 @@ impl Graph {
                 .map(|n| (!n.is_empty()).then(|| id(&mut ids, n)))
                 .collect();
             let outputs: Vec<usize> = node.outputs.iter().map(|n| id(&mut ids, n)).collect();
-            let constant: Vec<Option<&Tensor>> = slots
-                .iter()
-                .map(|s| s.and_then(|s| known.get(&s)))
-                .collect();
+            let constant: Vec<_> = node.inputs.iter().map(|name| known.get(name)).collect();
             let (kernel, captured) =
                 ops::prepare(node, &constant).map_err(|e| format!("{}: {e}", node.op))?;
-            if slots
-                .iter()
-                .zip(&constant)
-                .all(|(s, c)| s.is_none() || c.is_some())
-            {
-                let folded = kernel(Args(constant.iter().map(|c| c.cloned()).collect()));
-                known.extend(outputs.into_iter().zip(folded));
-                continue;
-            }
             // A kernel that captured its constant operands (packed weights) doesn't need them passed in.
             let inputs = slots
                 .iter()
@@ -92,7 +92,11 @@ impl Graph {
                 outputs,
             });
         }
-        let outputs: Vec<_> = model.outputs.iter().map(|n| (n.clone(), ids[n])).collect();
+        let outputs: Vec<_> = model
+            .outputs
+            .iter()
+            .map(|n| (n.clone(), id(&mut ids, n)))
+            .collect();
         // Free each value after its last read; graph outputs live to the end.
         let mut seen: Vec<bool> = vec![false; ids.len()];
         for (_, slot) in &outputs {
@@ -108,7 +112,13 @@ impl Graph {
                 .collect();
             step.last.reverse();
         }
-        let constants = known.into_iter().filter(|(slot, _)| seen[*slot]).collect();
+        let constants = known
+            .into_iter()
+            .filter_map(|(name, t)| {
+                let slot = *ids.get(&name)?;
+                seen[slot].then_some((slot, t))
+            })
+            .collect();
         Ok(Graph {
             inputs,
             outputs,

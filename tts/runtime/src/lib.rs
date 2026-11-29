@@ -6,6 +6,7 @@
 
 mod espeak;
 mod frontend;
+mod fusion;
 mod gemm;
 mod graph;
 mod math;

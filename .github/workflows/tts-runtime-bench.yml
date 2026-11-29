@@ -14,7 +14,25 @@ defaults:
     shell: bash
 
 jobs:
+  wavehead:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install onnx onnxruntime
+          mkdir fixture
+          python tts/runtime/tests/export_wavehead.py fixture/head.onnx
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wavehead-fixture
+          path: fixture/
+
   bench:
+    needs: wavehead
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +59,13 @@ jobs:
         run: |
           cargo test -q --release -- --ignored --nocapture --test-threads 1 tiles math::bench 2>&1 | tee kernels.txt
           { echo '### kernels (GFLOP/s by tile on three conv shapes; ns per element)'; echo '```'; grep -E 'ns/|[0-9]x[0-9]' kernels.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v8
+        with:
+          name: wavehead-fixture
+          path: fixture
+      - name: Wavehax head
+        working-directory: tts/runtime
+        run: cargo run --locked --release --example wavehead -- ../../fixture/head.onnx | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build before and after
         run: |
           git worktree add --detach ../before "$BASELINE"

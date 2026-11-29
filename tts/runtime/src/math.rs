@@ -93,6 +93,25 @@ fn sin4<V: Lanes>(x: V, shift: i32) -> V {
     v.xor(q.and(int(2)).shl(30))
 }
 
+pub fn gelu(x: &mut [f32]) {
+    wide!(x, gelu_lanes)
+}
+
+#[inline(always)]
+fn gelu_lanes<V: Lanes>(x: V) -> V {
+    x.mul(s(0.5))
+        .mul(s::<V>(1.).add(erf4(x.mul(s(std::f32::consts::FRAC_1_SQRT_2)))))
+}
+
+#[inline(always)]
+fn relu_lanes<V: Lanes>(x: V) -> V {
+    x.clamp(0., f32::INFINITY)
+}
+
+pub fn relu(x: &mut [f32]) {
+    wide!(x, relu_lanes)
+}
+
 pub fn exp(x: &mut [f32]) {
     wide!(x, exp4)
 }

@@ -2,9 +2,7 @@
 //! microkernel is written once on `Lanes`; each target picks the widest vectors it has and the tile that fills
 //! its registers.
 
-#[cfg(target_arch = "x86_64")]
-use crate::simd::avx;
-use crate::simd::{F4, Lanes};
+use crate::simd::Lanes;
 
 /// Blocks of B are KC×NC (in L2) while each A panel's KC slice sits in L1.
 const KC: usize = 256;
@@ -18,18 +16,36 @@ pub struct Tile {
     pub nr: usize,
 }
 
-/// Measured with `tiles` below. AVX2 (16 ymm): 6×16, 12 accumulators. NEON (32 registers): 4×16, the fastest on
-/// Apple M and Neoverse cores (LLVM stops keeping more than 16 accumulators in registers). SSE2 and simd128: 4×8.
-pub fn tile() -> Tile {
-    #[cfg(target_arch = "x86_64")]
-    if avx() {
-        return Tile { mr: 6, nr: 16 };
+// Keep the selected register tile identical for weight packing, blocked GEMM and
+// callers that feed one already-packed panel (the fused Wavehax projections).
+macro_rules! tile_kernel {
+    ($vis:vis fn $name:ident($($arg:ident: $ty:ty),*) -> $ret:ty => $($kernel:ident)::+) => {
+        $vis fn $name($($arg: $ty),*) -> $ret {
+            #[cfg(target_arch = "x86_64")]
+            if $crate::simd::avx() {
+                #[target_feature(enable = "avx2,fma")]
+                fn wide($($arg: $ty),*) -> $ret {
+                    $($kernel)::+::<$crate::simd::F8, 6, 2, 16>($($arg),*)
+                }
+                // SAFETY: the CPU has AVX2 and FMA.
+                return unsafe { wide($($arg),*) };
+            }
+            #[cfg(target_arch = "aarch64")]
+            return $($kernel)::+::<$crate::simd::F4, 4, 4, 16>($($arg),*);
+            #[cfg(not(target_arch = "aarch64"))]
+            $($kernel)::+::<$crate::simd::F4, 4, 2, 8>($($arg),*)
+        }
     }
-    #[cfg(target_arch = "aarch64")]
-    return Tile { mr: 4, nr: 16 };
-    #[allow(unreachable_code)]
-    Tile { mr: 4, nr: 8 }
 }
+pub(crate) use tile_kernel;
+
+fn shape<L: Lanes, const MR: usize, const V: usize, const NR: usize>() -> Tile {
+    debug_assert_eq!(NR, V * L::N);
+    Tile { mr: MR, nr: NR }
+}
+// Measured with `tiles` below. AVX2 (16 ymm): 6×16, 12 accumulators. NEON (32 registers): 4×16, the fastest on
+// Apple M and Neoverse cores (LLVM stops keeping more than 16 accumulators in registers). SSE2 and simd128: 4×8.
+tile_kernel!(pub fn tile() -> Tile => shape);
 
 /// A as `[ceil(m/MR)][k][MR]`, zero-padded.
 pub fn pack_a(m: usize, k: usize, at: impl Fn(usize, usize) -> f32) -> Vec<f32> {
@@ -98,25 +114,8 @@ pub enum B<'a> {
     Rows(Row<'a>),
 }
 
-/// `c[r * ldc + j] += sum_k A[r][k] * B[k][j]` for an m×n block of C, A and B packed for `tile()`.
-#[inline(never)]
-pub fn gemm(m: usize, n: usize, k: usize, a: &[f32], b: B, c: &mut [f32], ldc: usize) {
-    #[cfg(target_arch = "x86_64")]
-    if avx() {
-        // SAFETY: the CPU has AVX2 and FMA.
-        return unsafe { gemm_avx(m, n, k, a, b, c, ldc) };
-    }
-    #[cfg(target_arch = "aarch64")]
-    return blocked::<F4, 4, 4, 16>(m, n, k, a, b, c, ldc);
-    #[allow(unreachable_code)]
-    blocked::<F4, 4, 2, 8>(m, n, k, a, b, c, ldc)
-}
-
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma")]
-fn gemm_avx(m: usize, n: usize, k: usize, a: &[f32], b: B, c: &mut [f32], ldc: usize) {
-    blocked::<crate::simd::F8, 6, 2, 16>(m, n, k, a, b, c, ldc)
-}
+// `c[r * ldc + j] += sum_k A[r][k] * B[k][j]` for an m×n block of C, A and B packed for `tile()`.
+tile_kernel!(pub fn gemm(m: usize, n: usize, k: usize, a: &[f32], b: B, c: &mut [f32], ldc: usize) -> () => blocked);
 
 /// The blocked loop for a tile of MR rows by V vectors of L (NR = V * L::N columns).
 #[inline(always)]
@@ -163,11 +162,12 @@ fn blocked<L: Lanes, const MR: usize, const V: usize, const NR: usize>(
     }
 }
 
+/// Overwrite up to MR output rows; A is always packed with MR rows, including padding.
 #[inline(always)]
-fn micro<L: Lanes, const MR: usize, const V: usize, const NR: usize>(
+pub(crate) fn micro<L: Lanes, const MR: usize, const V: usize, const NR: usize>(
     a: &[f32],
     b: &[f32],
-    acc: &mut [[f32; NR]; MR],
+    acc: &mut [[f32; NR]],
 ) {
     let mut c = [[L::zero(); V]; MR];
     for (a, b) in a.chunks_exact(MR).zip(b.chunks_exact(NR)) {
@@ -189,6 +189,9 @@ fn micro<L: Lanes, const MR: usize, const V: usize, const NR: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::simd::F4;
+    #[cfg(target_arch = "x86_64")]
+    use crate::simd::avx;
 
     #[test]
     fn matches_naive() {
