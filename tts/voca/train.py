@@ -187,6 +187,28 @@ class TrainingSystem(nn.Module):
         return adversarial_backward(loss, auxiliary["reconstruction"], wave, fake, real, index, critics, critic_optimizer, ramp, recipe)
 
 
+def grid_consistency(rate, window, generator, wave, features, style, source, voiced, bands=((1000., 4500.),)):
+    """The generator's sensitivity to its own output grid, as a loss (Codex, round 5). The first
+    two utterances are rendered again from the same excitation and input, delayed by
+    a random fraction of the generator's hop, and the delay undone (``Generator.render``). A
+    voice renders the same either way; images of it around the synthesis frame rate (3 kHz at
+    hop 16, filling the gaps between harmonics in 1.8-4.4 kHz) move with the grid. Their
+    difference's energy in 1–4.5 kHz over voiced frames, relative to the band's energy."""
+    k = min(2, len(wave))
+    delay = torch.randint(1, generator.hop, (1,), device=wave.device)
+    shifted = generator.render(features[:k], style[:k], source[:k], delay)
+    with torch.autocast(wave.device.type, enabled=False):
+        a, b = (torch.stft(w.float(), 512, 128, window=window, return_complex=True) for w in (wave[:k], shifted))
+    # STFT frames (every 128 samples) over voiced acoustic frames (256), the crop's edge frames left out.
+    frame = (torch.arange(a.shape[-1], device=wave.device) // 2).clamp(max=voiced.shape[1] - 1)
+    weight = voiced[:k, frame] * F.pad(torch.ones(a.shape[-1] - 4, device=wave.device), (2, 2))
+    def relative(lo, hi):
+        bins = slice(math.ceil(lo * 512 / rate), math.ceil(hi * 512 / rate))
+        power = (a[:, bins].abs().square() * weight[:, None]).sum()
+        return ((a[:, bins] - b[:, bins]).abs().square() * weight[:, None]).sum() / (power + 1e-6)
+    return sum(relative(lo, hi) for lo, hi in bands) / len(bands)
+
+
 class StyleTrainingSystem(nn.Module):
     """StyleTTS 2's second-stage objective, minus its aligner, pitch network,
     diffusion and PL-BERT: style encoders read each clip's mel; the prosody
@@ -214,8 +236,6 @@ class StyleTrainingSystem(nn.Module):
                "mel_convergence": 5.0, "slm": 1.0, "gan": 1.0, "slm_gan": 1.0, "delivery": 0.05,
                "shift": 0.0}    # shift_consistency; opt in with --weights '{"shift": 1}'
     CROP_ENDS, CROP_STARTS = 0.25, 0.15    # shares of training windows anchored to the utterance's end and start
-    SHIFT_ITEMS = 2                  # utterances of each batch the shift-consistency loss renders a second time
-    SHIFT_BAND = (1000.0, 4500.0)    # Hz: where the generator's clock images were measured
     FEATURE_MATCHING = 2.0     # StyleTTS 2's
     SLM_EVERY = 10   # the speech-model critic head trains every this many steps
 
@@ -227,25 +247,6 @@ class StyleTrainingSystem(nn.Module):
         self.mel_convergence = MelConvergenceLoss(config.sample_rate)
         self.spectral = SpectralLoss(config.sample_rate)   # metrics comparable with TinyVoca runs
         self.register_buffer("shift_window", torch.hann_window(512), persistent=False)
-
-    def shift_consistency(self, generator, wave, features, style, source, voiced):
-        """The generator's sensitivity to its own output grid, as a loss (Codex, round 5). The first
-        ``SHIFT_ITEMS`` utterances are rendered again from the same excitation and input, delayed by
-        a random fraction of the generator's hop, and the delay undone (``Generator.render``). A
-        voice renders the same either way; images of it around the synthesis frame rate (3 kHz at
-        hop 16, filling the gaps between harmonics in 1.8-4.4 kHz) move with the grid. Their
-        difference's energy in ``SHIFT_BAND`` over voiced frames, relative to the band's energy."""
-        k = min(self.SHIFT_ITEMS, len(wave))
-        delay = torch.randint(1, generator.hop, (1,), device=wave.device)
-        shifted = generator.render(features[:k], style[:k], source[:k], delay)
-        rate = self.model.config.sample_rate
-        low, high = (math.ceil(f * 512 / rate) for f in self.SHIFT_BAND)
-        with torch.autocast(wave.device.type, enabled=False):
-            a, b = (torch.stft(w.float(), 512, 128, window=self.shift_window, return_complex=True)[:, low:high] for w in (wave[:k], shifted))
-        # STFT frames (every 128 samples) over voiced acoustic frames (256), the crop's edge frames left out.
-        frame = (torch.arange(a.shape[-1], device=wave.device) // 2).clamp(max=voiced.shape[1] - 1)
-        weight = voiced[:k, frame] * F.pad(torch.ones(a.shape[-1] - 4, device=wave.device), (2, 2))
-        return ((a - b).abs().square() * weight[:, None]).sum() / ((a.abs().square() * weight[:, None]).sum() + 1e-6)
 
     def critics(self):
         return channels_last(StyleCritics(self.model.config.sample_rate))
@@ -328,7 +329,7 @@ class StyleTrainingSystem(nn.Module):
         if self.training:
             terms["slm"], slm = slm_feature_loss(wave, real, c.sample_rate)
             if weights["shift"]:
-                terms["shift"] = self.shift_consistency(generator, wave, features, acoustic_style, source, target[..., 1])
+                terms["shift"] = grid_consistency(c.sample_rate, self.shift_window, generator, wave, features, acoustic_style, source, target[..., 1])
         loss = sum(weights[name] * value for name, value in terms.items())
         with torch.no_grad():
             stft, mel = self.spectral(wave, real, torch.full_like(lengths, size * c.hop))
@@ -341,7 +342,8 @@ class StyleTrainingSystem(nn.Module):
         return loss, terms, {"wave": wave, "real": real, "slm": slm if self.training else None,
                              "reconstruction": weights["mel_convergence"] * terms["mel_convergence"]}
 
-    def adversarial(self, loss, auxiliary, batch, critics, critic_optimizer, step, recipe, ramp):
+    @classmethod
+    def adversarial(cls, loss, auxiliary, batch, critics, critic_optimizer, step, recipe, ramp):
         """StyleTTS 2's GAN step at fixed weights, ramped. The waveform critics judge a random ``critic_share`` of the
         utterances, at full length, once for both sides (``StyleCritics.joint_backward``); the speech-model head
         judges all of them, and trains every 10th step. The critics update after both gradients are taken."""
@@ -352,7 +354,7 @@ class StyleTrainingSystem(nn.Module):
         critic_optimizer.zero_grad(set_to_none=True)
         judged = fake[rows].detach().requires_grad_()
         d_loss, adversarial, matching, gradient = critics.joint_backward(real[rows], judged, scale, recipe["feature_matching"])
-        if step % self.SLM_EVERY == 0:
+        if step % cls.SLM_EVERY == 0:
             d_loss = d_loss + critics.head_backward(slm)
         critics.requires_grad_(False)
         try:

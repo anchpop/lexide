@@ -307,7 +307,7 @@ class SourceModule(nn.Module):
         super().__init__()
         self.sample_rate, self.hop, self.level = sample_rate, hop, level
         self.register_buffer("orders", torch.arange(1, harmonics + 1, dtype=torch.float32), persistent=False)
-        self.register_buffer("bands", self.filterbank(), persistent=False)
+        self.register_buffer("bands", self.filterbank(sample_rate), persistent=False)
         self.gains = nn.Conv1d(channels + 1, 2 * harmonics + len(self.bands), 3, padding=1)    # [features | voicing] -> gains
         nn.init.zeros_(self.gains.weight)
         nn.init.zeros_(self.gains.bias)
@@ -315,11 +315,12 @@ class SourceModule(nn.Module):
             self.gains.weight[:harmonics, -1, 1] = 1
             self.gains.weight[2 * harmonics:, -1, 1] = math.log(voiced_noise / level)
 
-    def filterbank(self):
+    @classmethod
+    def filterbank(cls, sample_rate):
         """Band-pass filters [bands, 1, TAPS] (differences of windowed-sinc low-passes) that add up to an impulse."""
-        n = torch.arange(self.TAPS, dtype=torch.float64) - self.TAPS // 2
-        window = torch.hamming_window(self.TAPS, periodic=False, dtype=torch.float64)
-        low = [torch.sinc(2 * edge / self.sample_rate * n) * window for edge in self.BAND_EDGES]
+        n = torch.arange(cls.TAPS, dtype=torch.float64) - cls.TAPS // 2
+        window = torch.hamming_window(cls.TAPS, periodic=False, dtype=torch.float64)
+        low = [torch.sinc(2 * edge / sample_rate * n) * window for edge in cls.BAND_EDGES]
         low = torch.stack([torch.zeros_like(n), *(h / h.sum() for h in low), (n == 0).double()])
         return low.diff(dim=0).float()[:, None]
 
@@ -466,7 +467,11 @@ class Decoder(nn.Module):
         self.F0_conv = weight_norm(nn.Conv1d(1, 1, 3, padding=1))
         self.N_conv = weight_norm(nn.Conv1d(1, 1, 3, padding=1))
         self.asr_res = weight_norm(nn.Conv1d(c.channels, 64, 1))
-        self.generator = Generator(c)
+        if c.style_generator == "wavehax":
+            from .wavehax import Wavehax
+            self.generator = Wavehax(c)
+        else:
+            self.generator = Generator(c)
 
     def features(self, text, condition, style):
         """text [B, F, C], condition [B, F, 3] (log pitch, voiced, energy) -> generator input [B, G, F]."""

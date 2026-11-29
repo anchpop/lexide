@@ -90,6 +90,7 @@ class Config:
     style_max_duration: int = 64          # frames; duration = sum of this many sigmoids
     decoder_channels: int = 448
     generator_channels: int = 320          # ~8M generator; 224 ~4M, 144 ~2M
+    style_generator: str = "istftnet"
     generator_rates: tuple[int, ...] = (8, 8)   # x generator_hop = hop
     generator_resblock_kernels: tuple[int, ...] = (3, 7, 11)
     generator_fft: int = 16
@@ -131,7 +132,12 @@ class Config:
             raise ValueError("invalid normalization scale or harmonic limit")
         if self.architecture not in ("tinyvoca", "styletts"):
             raise ValueError("architecture must be tinyvoca or styletts")
-        if math.prod(self.generator_rates) * self.generator_hop != self.hop or self.generator_fft != 4 * self.generator_hop:
+        if self.style_generator == "wavehax":
+            if (self.generator_fft, self.generator_hop, self.hop) != (512, 256, 256):
+                raise ValueError("Wavehax requires a 512-point FFT and a 256-sample acoustic hop")
+        elif self.style_generator != "istftnet":
+            raise ValueError(self.style_generator)
+        elif math.prod(self.generator_rates) * self.generator_hop != self.hop or self.generator_fft != 4 * self.generator_hop:
             raise ValueError("generator rates times its iSTFT hop must equal the hop, with a 4x-overlap iSTFT")
 
     def to_dict(self):
