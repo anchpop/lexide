@@ -25,7 +25,7 @@ def _decode(emissions, back, path, frames, bins: tl.constexpr, block: tl.constex
             predecessor = tl.where(better, delta, predecessor)
         tl.store(back + t * bins + i, predecessor, i < bins)
         # Range lies in the interior of CREPE's 360 bins, so every allowed source
-        # has the same transition normalization. Softmax normalization also cancels.
+        # has the same transition normalization.
         score = best + tl.load(emissions + t * bins + i, i < bins, -float("inf"))
     state = tl.argmax(score, 0)
     for step in range(frames - 1):
@@ -53,7 +53,11 @@ def track(wave, sample_rate=24000, hop=256):
     bins = scores.shape[1]
     back = torch.empty_like(scores, dtype=torch.int8)
     path = torch.empty(n, device=wave.device, dtype=torch.int32)
-    _decode[(1,)](scores, back, path, n, bins, triton.next_power_of_2(bins))
+    # infer returns sigmoid saliences. For p = score / sum(score), log(p)
+    # differs from log(score) by a frame constant shared by every path.
+    # FP16 inference can round tiny saliences to zero.
+    emissions = scores.clamp_min(torch.finfo(scores.dtype).tiny).log()
+    _decode[(1,)](emissions, back, path, n, bins, triton.next_power_of_2(bins))
     neighbors = path[:, None] + torch.arange(-4, 5, device=wave.device)
     weights = scores.gather(1, neighbors.clamp(0, bins - 1)) * ((neighbors >= 0) & (neighbors < bins))
     center = (neighbors * weights).sum(1) / weights.sum(1).clamp_min(1e-10)

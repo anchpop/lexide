@@ -68,3 +68,23 @@ def test_gpu_viterbi_matches_dense_reference():
     _decode[(1,)](scores, torch.empty_like(scores, dtype=torch.int8), result,
                   *scores.shape, triton.next_power_of_2(scores.shape[1]))
     assert result.tolist() == path[::-1]
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CREPE feature builds run on CUDA")
+def test_crepe_tracks_rapid_salience_changes(monkeypatch):
+    torchcrepe = pytest.importorskip("torchcrepe")
+    from voca.crepe_pitch import track
+
+    # A nine-bin step costs log(4) per transition. The two peaks differ by
+    # only 0.90 on the sigmoid scale, but have a 19:1 likelihood ratio.
+    t = torch.arange(24 * 256, device="cuda") / 24000
+    wave = 0.3 * torch.sin(2 * torch.pi * 217 * t).sign()
+    peaks = 150 + 9 * (torch.arange(24, device="cuda") % 2)
+    scores = torch.full((24, 360), 1e-6, device="cuda")
+    scores[:, [150, 159]] = .05
+    scores.scatter_(1, peaks[:, None], .95)
+    monkeypatch.setattr(torchcrepe, "infer", lambda *args: scores)
+    pitch, confidence = track(wave)
+    expected = 10 * torch.exp2((1997.3794084376191 + 20 * peaks) / 1200)
+    torch.testing.assert_close(pitch, expected)
+    torch.testing.assert_close(confidence[3:-3], torch.full_like(confidence[3:-3], .95))

@@ -33,6 +33,7 @@ class Config:
     hop: int = 256
     n_fft: int = 1024
     n_mels: int = 80
+    irregular_source: bool = False
     f0_min: float = 50.0
     feature_version: int = 3
     f0_max: float = 600.0
@@ -132,7 +133,7 @@ class Config:
             raise ValueError("invalid normalization scale or harmonic limit")
         if self.architecture not in ("tinyvoca", "styletts"):
             raise ValueError("architecture must be tinyvoca or styletts")
-        if self.style_generator == "wavehax":
+        if self.style_generator in ("wavehax", "wavehax_nonorm", "wavehax_pack4_fixed"):
             if (self.generator_fft, self.generator_hop, self.hop) != (512, 256, 256):
                 raise ValueError("Wavehax requires a 512-point FFT and a 256-sample acoustic hop")
         elif self.style_generator != "istftnet":

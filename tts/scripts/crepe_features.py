@@ -54,6 +54,7 @@ def main():
                 torch.save(convert(stored, measured), path)
                 row["acoustic"] = config.acoustic_fingerprint
                 digest.update(line.encode())
+                digest.update(measured.numpy().tobytes())  # a different tracker or decoder must change the dataset identity
                 stream.write(json.dumps(row, ensure_ascii=False) + "\n")
     annotation = digest.hexdigest()
     for split in ("train", "validation"):

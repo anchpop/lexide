@@ -116,6 +116,17 @@ class AdaIN1d(nn.Module):
         return ((1 + gamma) * ((x - mean) / (variance + self.norm.eps).sqrt()) + beta) * mask
 
 
+class StyleModulation(nn.Module):
+    def __init__(self, style_dim, channels):
+        super().__init__()
+        self.fc = nn.Linear(style_dim, 2 * channels)
+
+    def forward(self, x, style, mask=None):
+        scale, bias = self.fc(style)[..., None].chunk(2, dim=1)
+        y = x * (1 + scale) + bias
+        return y if mask is None else y * mask
+
+
 class AdaLayerNorm(nn.Module):
     """Layer norm over channels of [B, T, C] with a style-predicted scale and shift."""
 
@@ -467,9 +478,20 @@ class Decoder(nn.Module):
         self.F0_conv = weight_norm(nn.Conv1d(1, 1, 3, padding=1))
         self.N_conv = weight_norm(nn.Conv1d(1, 1, 3, padding=1))
         self.asr_res = weight_norm(nn.Conv1d(c.channels, 64, 1))
-        if c.style_generator == "wavehax":
+        if c.style_generator in ("wavehax", "wavehax_nonorm", "wavehax_pack4_fixed"):
             from .wavehax import Wavehax
             self.generator = Wavehax(c)
+            if c.style_generator != "wavehax":
+                from torch.nn.utils.parametrize import is_parametrized, remove_parametrizations
+                for block in (self.encode, *self.decode):
+                    block.norm1 = StyleModulation(s, block.conv1.in_channels)
+                    block.norm2 = StyleModulation(s, block.conv2.in_channels)
+                for layer in self.modules():
+                    if is_parametrized(layer, "weight"):
+                        remove_parametrizations(layer, "weight", leave_parametrized=True)
+                        # Under no_grad PyTorch registers the materialized weight as a buffer.
+                        if "weight" in layer._buffers:
+                            layer.weight = nn.Parameter(layer.weight)
         else:
             self.generator = Generator(c)
 
@@ -607,6 +629,9 @@ class StyleVoca(Voca):
         self.predictor = ProsodyPredictor(c)
         self.decoder = Decoder(c)
         self.delivery = Delivery(c)
+        if c.irregular_source:
+            from v17y.ending import Endings
+            self.endings = Endings(len(c.speakers))
         # How far each frame is through its phone, and how long the phone is: what the decoder must know to place a
         # closure, its release and the rest, and cannot see in a code repeated on every frame. Starts at zero.
         self.frame_place = nn.Linear(2, c.channels, bias=False)
@@ -718,7 +743,12 @@ class StyleVoca(Voca):
             typical, typical_durations, *_ = predict(prior[0])
             prosody = self.blend_ending(prosody, durations, index, final, typical, typical_durations)
         condition = self.prosody_condition(prosody)
-        pitch = condition[..., 0] + pitch_shift
+        pitch = condition[..., 0]
+        jitter = None
+        if self.config.irregular_source:
+            pitch, jitter = self.endings(pitch,tokens[0],durations[0],lexical[0],speakers[0],generator,variety)
+            prosody = torch.cat((pitch[...,None],prosody[...,1:]),-1)
+        pitch = pitch + pitch_shift
         if pitch_jitter > 0:
             pitch = pitch + self.pitch_wobble(pitch.shape, pitch_jitter, seed, pitch.device)
         condition = torch.cat((pitch[..., None], condition[..., 1:]), dim=-1)
@@ -726,7 +756,7 @@ class StyleVoca(Voca):
         features = self.decoder.features(text, condition, acoustic_style)
         with torch.random.fork_rng(devices=[tokens.device] if tokens.device.type == "cuda" else []):
             torch.manual_seed(seed)     # the source draws its noise
-            source = self.decoder.generator.excitation(self.frequency(pitch), condition[..., 1], features)
+            source = self.decoder.generator.excitation(self.frequency(pitch), condition[..., 1], features, **({"jitter":jitter,"seed":seed} if jitter is not None else {}))
         wave = self.decoder.generator.render(features, acoustic_style, source)
         return wave, frame_lengths * self.config.hop, {"durations": durations, "prosody": prosody, "frame_mask": frame_mask,
                                                        "frame_lengths": frame_lengths,
