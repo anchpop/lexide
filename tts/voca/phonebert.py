@@ -18,7 +18,7 @@ Each job has a single linear head, too small to do any thinking, so the
 encoder's per-phone vectors have to carry which words are present and how the
 sentence is built: what intonation depends on. The heads are thrown away;
 `encoder.pt` holds only the embeddings and the transformer, sized to plug in
-where TinyVoca's text encoder is (through a projection if the widths differ).
+ahead of the prosody predictor (through a projection if the widths differ).
 
 One per language, like the TTS model: run it with that language's
 inventory (``VOCA_LANGUAGE``, see voca.text).
@@ -57,12 +57,12 @@ def encoder_config(channels=256, heads=4, feedforward=1024, dropout=0.1):
 class PhoneEncoder(nn.Module):
     """Phone + lexical-feature embeddings and a transformer stack: what ships."""
 
-    def __init__(self, c, layers, distinct=0, front=0):
+    def __init__(self, c, layers, *, front=0):
         super().__init__()
         self.tokens = nn.Embedding(c.vocab_size, c.channels, padding_idx=0)
         add_lexical_embeddings(self, c.channels)
         self.front = Front(c, front) if front else None
-        self.stack = Stack(c, layers, distinct)
+        self.stack = Stack(c, layers)
 
     def forward(self, tokens, lexical, mask):
         x = embed_tokens(self, tokens, lexical) * mask[..., None]
@@ -70,9 +70,9 @@ class PhoneEncoder(nn.Module):
 
 
 class PhoneBert(nn.Module):
-    def __init__(self, c, layers, words, distinct=0):
+    def __init__(self, c, layers, words):
         super().__init__()
-        self.encoder = PhoneEncoder(c, layers, distinct)
+        self.encoder = PhoneEncoder(c, layers)
         self.phone_head = nn.Linear(c.channels, c.vocab_size)
         self.word_head = nn.Linear(c.channels, words)
         self.pos_head = nn.Linear(c.channels, LEXICAL["pos"])
@@ -200,7 +200,7 @@ def train(args):
     corpus, validation = Corpus(data / "train.pt"), Corpus(data / "validation.pt")
     vocabulary = json.loads((data / "words.json").read_text())
     c = encoder_config(args.channels, args.heads, args.feedforward)
-    model = PhoneBert(c, args.layers, len(vocabulary), args.distinct).to(device)
+    model = PhoneBert(c, args.layers, len(vocabulary)).to(device)
     print(f"encoder {sum(p.numel() for p in model.encoder.parameters()) / 1e6:.2f}M parameters, "
           f"heads {sum(p.numel() for p in model.parameters()) / 1e6:.2f}M in total")
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.98), weight_decay=0.01)
@@ -208,7 +208,7 @@ def train(args):
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, schedule)
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
-    meta = {"config": dataclasses.asdict(c), "layers": args.layers, "distinct": args.distinct, "args": vars(args)}
+    meta = {"config": dataclasses.asdict(c), "layers": args.layers, "args": vars(args)}
     (out / "recipe.json").write_text(json.dumps(meta, indent=1))
     run = None
     if args.wandb:
@@ -249,7 +249,7 @@ def train(args):
             log.write(json.dumps(evaluation) + "\n")
             if run:
                 run.log({f"validation/{k}": v for k, v in evaluation.items() if k not in ("step", "split")}, step=step)
-            torch.save({"config": dataclasses.asdict(c), "layers": args.layers, "distinct": args.distinct, "frontend": frontend_fingerprint(),
+            torch.save({"config": dataclasses.asdict(c), "layers": args.layers, "frontend": frontend_fingerprint(),
                         "encoder": model.encoder.state_dict()}, out / "encoder.pt")
         if record:
             print(json.dumps(record), flush=True)
@@ -279,7 +279,6 @@ def main():
     t.add_argument("--heads", type=int, default=4)
     t.add_argument("--feedforward", type=int, default=1024)
     t.add_argument("--layers", type=int, default=10)
-    t.add_argument("--distinct", type=int, default=0, help="loop this many distinct blocks to --layers depth (0: all distinct)")
     t.add_argument("--steps", type=int, default=30000)
     t.add_argument("--batch", type=int, default=256, help="sentences per step")
     t.add_argument("--lr", type=float, default=5e-4)

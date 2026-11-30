@@ -8,3 +8,4 @@ l=$1; set=data/${l}_gemini_achernar_words; PY=${PYTHON:-python}
 $PY scripts/generate.py data/scripts/${l}_words.jsonl $set --provider gemini --language $l --voice Achernar --workers ${WORKERS:-16}
 $PY scripts/fetch_frames.py $set --language $l --parallel 3
 VOCA_LANGUAGE=$l PYTHONPATH=. $PY -m voca.build --set $set --output features/${l}_words_v1 --workers 12
+VOCA_LANGUAGE=$l PYTHONPATH=. $PY scripts/crepe_features.py features/${l}_words_v1 features/${l}_words_crepe

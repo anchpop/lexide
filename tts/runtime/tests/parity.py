@@ -54,7 +54,7 @@ def chain(common, z, render, variety, fix_ending):
         return {**r, **run('melody', r)}
     spread = (np.float32(variety) * common['scale']).astype(np.float32)
     reading = predict((common['mean'] + z.reshape(common['mean'].shape) * spread).astype(np.float32))
-    if fix_ending and variety != 0 and reading['rising']:
+    if "blend" in sessions and fix_ending and variety != 0 and reading['rising']:
         typical = predict(common['mean'])
         reading['prosody'] = run('blend', {**reading, 'typical': typical['prosody'], 'typical_durations': typical['durations']})['blended']
     if render['noise'].shape[2] != reading['owner'].size * manifest['hop']:

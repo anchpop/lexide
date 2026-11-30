@@ -49,24 +49,6 @@ def despiked(pitch, voiced, window=5, tolerance=0.45):
     return trusted
 
 
-def continuous_pitch(pitch, voiced, check, default=0.0):
-    """Clean a pitch track and make it continuous.
-
-    ``pitch`` is log(F0/reference) on voiced frames. Where pYIN found no voicing
-    but the second tracker ``check`` ([T, 2] log pitch, voiced: Praat) did, its
-    pitch is taken and the frame is voiced: pYIN drops half of all
-    sentence-final vowel frames (falling, creaky pitch; Gemini Neon's audit), and
-    Praat tracks a third of those. Values the despiker rejects stay voiced but are
-    not trusted, and neither are values the second tracker disputes. Untrusted and
-    unvoiced frames are filled by linear interpolation so the oscillator and
-    the pitch predictor see one smooth curve. Returns ``(curve, trusted, voiced)``.
-    """
-    adopted = (voiced <= 0.5) & (check[:, 1] > 0.5)
-    pitch, voiced = torch.where(adopted, check[:, 0], pitch), (voiced > 0.5) | adopted
-    trusted = despiked(pitch, voiced) & ~((check[:, 1] > 0.5) & ((pitch - check[:, 0]).abs() > DISPUTED_SEMITONES * math.log(2) / 12))
-    return interpolate_pitch(pitch, trusted, default), trusted.float(), voiced.float()
-
-
 def interpolate_pitch(pitch, trusted, default=0.0):
     index = trusted.nonzero().squeeze(1)
     if index.numel() == 0:
@@ -221,25 +203,27 @@ class AnnotatedDataset:
     def __getitem__(self, index):
         if self._cache is not None and index in self._cache:
             return self._cache[index]
+        item = self.load_item(index)
+        if self._cache is not None:
+            self._cache[index] = item
+        return item
+
+    def load_item(self, index):
         row, c = self.rows[index], self.config
         path = (self.root / row["path"]).resolve()
         if not path.is_relative_to(self.root.resolve()):
             raise ValueError("feature file escapes the acoustic root")
         stored = torch.load(path, map_location="cpu", weights_only=True)
         t = row["frames"]
-        crepe = c.feature_version == 4
-        check = stored["periodicity"] if crepe else stored["pitch_check"]
-        if (stored["mel"].shape != (t, c.n_mels) or stored["prosody"].shape != (t, 3) or check.shape != ((t,) if crepe else (t, 2))
+        check = stored["periodicity"]
+        if (stored["mel"].shape != (t, c.n_mels) or stored["prosody"].shape != (t, 3) or check.shape != (t,)
                 or stored["wave"].shape != (t * c.hop,)):
             raise ValueError(f"feature dimensions differ from the manifest: {path.name}")
         if any(not torch.isfinite(x).all() for x in (stored["mel"], stored["prosody"], check, stored["wave"])):
             raise ValueError("non-finite features")
-        if crepe:
-            trusted = (check >= 0.30).float()
-            pitch = interpolate_pitch(stored["prosody"][:, 0], trusted.bool())
-            voiced = stored["prosody"][:, 1]
-        else:
-            pitch, trusted, voiced = continuous_pitch(stored["prosody"][:, 0], stored["prosody"][:, 1], check)
+        trusted = (check >= 0.30).float()
+        pitch = interpolate_pitch(stored["prosody"][:, 0], trusted.bool())
+        voiced = stored["prosody"][:, 1]
         energy = (stored["prosody"][:, 2] - c.energy_mean) / c.energy_scale
         if self.voiced_vowels:
             # Both trackers miss low, creaky voicing, and a model trained on those labels drops
@@ -254,7 +238,7 @@ class AnnotatedDataset:
         tokens, lexical, durations = (torch.tensor(row[key], dtype=torch.long) for key in ("tokens", "lexical", "durations"))
         if not c.hints:
             lexical[:, HINTS] = 0
-        item = {
+        return {
             "tokens": tokens, "lexical": lexical, "durations": durations, "speaker": c.speakers.index(row["speaker"]),
             "wave": stored["wave"], "mel": stored["mel"],
             # Continuous log pitch, voiced flag, normalized log energy.
@@ -262,9 +246,6 @@ class AnnotatedDataset:
             "pitch_trusted": trusted,
             "word_prosody": word_prosody(tokens, lexical[:, 0], durations, pitch, trusted, energy, self.reference),
         }
-        if self._cache is not None:
-            self._cache[index] = item
-        return item
 
 
 def collate(items, shape=None):

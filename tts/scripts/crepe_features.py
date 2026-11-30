@@ -1,9 +1,6 @@
 """Replace pitch in an aligned feature set with full CREPE. Publish metadata last.
 
-    python scripts/crepe_features.py ALIGNED_SET NEW_SET [--tracks DIR]
-
-Optional precomputed tracks are [frames, 2] log(F0/200), gated periodicity,
-keyed by clip ID. Their waveforms must be the same recordings as ALIGNED_SET.
+    python scripts/crepe_features.py ALIGNED_SET NEW_SET
 """
 import argparse
 import hashlib
@@ -31,24 +28,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--tracks", type=Path)
     args = parser.parse_args()
     metadata = json.loads((args.source / "annotations.json").read_text())
     if not metadata["complete"]:
         raise ValueError("source build is incomplete")
-    args.output.mkdir(parents=True, exist_ok=False)
-    config = Config(f0_max=1000.0, feature_version=4)
+    args.output.mkdir(parents=True, exist_ok=True)
+    if (args.output / "annotations.json").exists():
+        raise FileExistsError("output already contains a published feature set")
+    config = Config()
     digest = hashlib.sha256(config.acoustic_fingerprint.encode())
     for split in ("train", "validation"):
         with (args.output / f"{split}.jsonl").open("w") as stream:
             for line in (args.source / f"{split}.jsonl").open():
                 row = json.loads(line)
                 stored = torch.load(args.source / metadata["acoustic_root"] / row["path"], weights_only=True)
-                if args.tracks:
-                    measured = torch.load(args.tracks / (row["id"] + ".pt"), weights_only=True)
-                else:
-                    hz, confidence = track(stored["wave"].cuda(), config.sample_rate, config.hop)
-                    measured = torch.stack(((hz / config.pitch_reference_hz).log(), confidence), 1).cpu()
+                hz, confidence = track(stored["wave"].cuda(), config.sample_rate, config.hop)
+                measured = torch.stack(((hz / config.pitch_reference_hz).log(), confidence), 1).cpu()
                 path = args.output / row["path"]
                 path.parent.mkdir(parents=True, exist_ok=True)
                 torch.save(convert(stored, measured), path)

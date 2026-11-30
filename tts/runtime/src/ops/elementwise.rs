@@ -231,6 +231,7 @@ pub fn prepare(node: &Node) -> Option<Kernel> {
         "Sin" => one(|mut a| map_slice(a.take(0), math::sin)),
         "Cos" => one(|mut a| map_slice(a.take(0), math::cos)),
         "Exp" => one(|mut a| map_slice(a.take(0), math::exp)),
+        "Softplus" => one(|mut a| float!(a.take(0), x => x.max(0.0) + (-x.abs()).exp().ln_1p())),
         "Sigmoid" => one(|mut a| map_slice(a.take(0), math::sigmoid)),
         "Tanh" => one(|mut a| map_slice(a.take(0), math::tanh)),
         "Relu" => one(|mut a| map_slice(a.take(0), math::relu)),

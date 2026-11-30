@@ -62,15 +62,6 @@ def test_masking_hides_a_masked_words_gram_rarity():
     assert (rarity[0, first] == rarity_bucket(174)).all() and (rarity[0, ~first] == IGNORE).all()
 
 
-def test_praat_voicing_fills_pyin_dropouts():
-    """Where pYIN found no voicing but Praat did, Praat's pitch is taken and the frame is voiced and trusted."""
-    from voca.data import continuous_pitch
-    pitch, voiced = torch.tensor([0.1, 0.1, 0.1, 0.1, 0.0, 0.0]), torch.tensor([1.0, 1, 1, 1, 0, 0])
-    check = torch.tensor([[0.1, 1], [0.1, 1], [0.1, 1], [0.1, 1], [-0.2, 1], [0.0, 0]])
-    curve, trusted, voiced = continuous_pitch(pitch, voiced, check)
-    assert voiced.tolist() == [1, 1, 1, 1, 1, 0] and trusted[4] == 1 and abs(float(curve[4]) + 0.2) < 1e-6
-
-
 def test_forced_voicing_only_where_it_sounds_voiced():
     """Vowel and sonorant frames are forced voiced only where the audio is loud enough and low-band heavy."""
     from voca.data import voiced_like

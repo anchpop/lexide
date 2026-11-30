@@ -1,34 +1,8 @@
 """Acoustic features of one recording: waveform, log-mel, pYIN pitch/voicing, energy."""
 
-import argparse
-import hashlib
-import json
 import math
-import os
-from pathlib import Path
 import numpy as np
-import soundfile as sf
 import torch
-from .config import Config
-
-MIN_FRAMES = 32
-
-
-def records(source):
-    if source.suffix == ".jsonl":
-        with source.open(encoding="utf-8") as stream:
-            for line in stream:
-                if line.strip():
-                    try:
-                        yield json.loads(line)
-                    except json.JSONDecodeError as error:
-                        yield {"_input_error":str(error)}
-    elif source.suffix == ".parquet":
-        import pyarrow.parquet as pq
-        for batch in pq.ParquetFile(source).iter_batches(batch_size=16):
-            yield from batch.to_pylist()
-    else:
-        raise ValueError("input must be .jsonl or .parquet")
 
 
 def extract(wave, config):

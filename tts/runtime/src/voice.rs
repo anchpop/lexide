@@ -44,7 +44,7 @@ pub struct Voice {
     columns: usize,
     tokenizer: Tokenizer,
     source: TextSource,
-    graphs: Vec<Graph>,
+    graphs: std::collections::BTreeMap<String, Graph>,
 }
 
 /// Synthesis controls. `Default` is the delivery the web engine always used.
@@ -116,10 +116,16 @@ impl Voice {
         let mut offset = 4 + header;
         let graphs = STAGES
             .iter()
+            .filter(|name| **name != "blend" || m.graphs.contains_key("blend"))
             .map(|name| {
-                let size = m.graphs[*name];
+                let size = *m
+                    .graphs
+                    .get(*name)
+                    .ok_or_else(|| format!("missing {name} graph"))?;
                 offset += size;
-                Graph::load(&bundle[offset - size..offset]).map_err(|e| format!("{name}: {e}"))
+                Graph::load(&bundle[offset - size..offset])
+                    .map(|graph| ((*name).to_owned(), graph))
+                    .map_err(|e| format!("{name}: {e}"))
             })
             .collect::<Result<_, _>>()?;
         let tokenizer = Tokenizer::new(m.frontend, &m.lexical, m.hints.unwrap_or(true))?;
@@ -143,7 +149,7 @@ impl Voice {
     }
 
     pub fn graph(&self, stage: &str) -> &Graph {
-        &self.graphs[STAGES.iter().position(|s| *s == stage).unwrap()]
+        &self.graphs[stage]
     }
 
     /// The phone inventory, in the frontend's order.
@@ -302,7 +308,11 @@ impl Voice {
             .map(|((m, s), z)| m + z * (o.variety * s))
             .collect::<Vec<_>>();
         let mut reading = self.read(&common, Tensor::new(mean.shape.clone(), draw), trace)?;
-        if o.fix_ending && o.variety != 0.0 && reading["rising"].bool()[0] {
+        if self.graphs.contains_key("blend")
+            && o.fix_ending
+            && o.variety != 0.0
+            && reading["rising"].bool()[0]
+        {
             let typical = self.read(&common, common["mean"].clone(), trace)?;
             reading.insert("typical".into(), typical["prosody"].clone());
             reading.insert("typical_durations".into(), typical["durations"].clone());

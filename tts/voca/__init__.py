@@ -5,6 +5,5 @@ is used only by the annotation step, and an ASR model only by evaluation.
 """
 
 from .config import Config
-from .model import TinyVoca
 
-__all__ = ["Config", "TinyVoca"]
+__all__ = ["Config"]

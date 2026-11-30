@@ -1,6 +1,6 @@
 """Upload a built feature set as one tar to the private HF dataset
 anchpop/lexide-tts-features (HF_TOKEN), for sets too big to send with sky's
-workdir. sky_train.yaml downloads it when the set is not in features/. A name
+workdir. A name
 already on HF is refused, never overwritten.
 
     python scripts/push_features.py features/eng_gemini_10h

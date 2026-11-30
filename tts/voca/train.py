@@ -19,10 +19,10 @@ from torch import nn
 from torch.nn import functional as F
 from .config import CHECKPOINT_FORMAT, Config, check_format
 from .data import AnnotatedDataset, BucketSampler, collate, pin, prefetch, to_device
-from .losses import (Discriminators, MelConvergenceLoss, SpectralLoss, StyleCritics, discriminator_loss, generator_gan_loss,
+from .losses import (MelConvergenceLoss, SpectralLoss, StyleCritics,
                      masked_mean, slm_feature_loss)
 from .evaluate import DeployedEvaluation
-from .model import TinyVoca, build_model
+from .model import build_model
 from .styletts import WORD_SEMITONES, Reading, StyleEncoder, StyleVoca, frames_of, reading_divergence, recorded_delivery
 from .text import frontend_fingerprint, frontend_identity, sentence_type
 
@@ -123,70 +123,6 @@ def duration_metrics(predicted, presence, durations, pausable, lengths):
                 duration_length_error=((predicted_frames - lengths).abs() / lengths).mean())
 
 
-class TrainingSystem(nn.Module):
-    WEIGHTS = {"duration": 1.0, "pause": 1.0, "pitch": 2.0, "pitch_spread": 1.0, "pitch_delta": 1.0, "voicing": 1.0, "energy": 1.0, "mel_head": 2.0,
-               "stft": 2.0, "mel": 10.0}
-
-    def __init__(self, config):
-        super().__init__()
-        self.model = TinyVoca(config)
-        self.mel_head = nn.Linear(config.channels, config.n_mels)   # auxiliary, not exported
-        self.spectral = SpectralLoss(config.sample_rate)
-
-    def objective(self, batch, teacher, weights=WEIGHTS, random_phase=True):
-        """Loss on full utterances. Returns ``(loss, terms, auxiliary)``.
-
-        ``teacher[0]`` is the per-utterance chance that the acoustic
-        decoder is conditioned on recorded pitch/voicing/energy; otherwise it
-        gets the model's own (detached) predictions, exactly as at inference.
-        The oscillator always follows the recorded pitch here, because the
-        waveform target does.
-        """
-        m, c = self.model, self.model.config
-        hidden, token_mask = m.encode(batch["tokens"], batch["lexical"], batch["token_lengths"], batch["speakers"])
-        output = m.duration(hidden, token_mask).float()
-        # Length is learned only where a token has frames; whether a pause-capable
-        # token has any is a separate yes/no target.
-        present = batch["durations"] > 0
-        duration = masked_mean((output[..., 0] - torch.log1p(batch["durations"].float())).square(), token_mask & present)
-        pausable = token_mask & ~m.phone_tokens[batch["tokens"]]
-        pause = masked_mean(F.binary_cross_entropy_with_logits(output[..., 1], present.float(), reduction="none"), pausable)
-        frames, frame_mask, lengths = m.expand(hidden, batch["durations"], token_mask, batch["speakers"], batch["mel"].shape[1])
-        if not torch.equal(lengths, batch["frame_lengths"]):
-            raise ValueError("durations do not sum to the acoustic frame count")
-        prosody_hidden, prediction = m.predict_prosody(frames, frame_mask)
-        prediction, target = prediction.float(), batch["prosody"]
-        index, _, _ = m.align(batch["durations"], token_mask, frame_mask.shape[1])
-        phrase = m.phrase_breaks[batch["tokens"]].long().cumsum(1).gather(1, index)
-        prosody, prosody_metrics = prosody_terms(prediction, target, batch["pitch_trusted"], frame_mask, phrase)
-        teacher = torch.rand(len(lengths), device=lengths.device) < teacher[0]
-        condition = torch.where(teacher[:, None, None], target, m.prosody_condition(prediction.detach()))
-        acoustic = m.decode(prosody_hidden, condition.to(prosody_hidden.dtype), frame_mask)
-        mel_target = (batch["mel"] - c.mel_mean) / c.mel_scale
-        mel_head = masked_mean((self.mel_head(acoustic).float() - mel_target).abs().mean(-1), frame_mask)
-        phase = 2 * math.pi * torch.rand(len(lengths), device=lengths.device) if random_phase else None
-        wave = m.vocoder(acoustic, m.frequency(target[..., 0]), lengths, phase=phase)
-        stft, mel = self.spectral(wave, batch["wave"], lengths * c.hop)
-        terms = dict(duration=duration, pause=pause, **prosody, mel_head=mel_head, stft=stft, mel=mel)
-        loss = sum(weights[name] * value for name, value in terms.items())
-        with torch.no_grad():
-            predicted = m.predict_durations(hidden, token_mask, batch["tokens"])
-        terms.update(base_loss=loss.detach(), teacher_fraction=teacher.float().mean(), **prosody_metrics,
-                     **duration_metrics(predicted, output[..., 1], batch["durations"], pausable, lengths))
-        return loss, terms, {"wave": wave, "reconstruction": weights["stft"] * stft + weights["mel"] * mel}
-
-    FEATURE_MATCHING = 30.0    # the default of --feature-matching
-
-    def critics(self):
-        return Discriminators()
-
-    def adversarial(self, loss, auxiliary, batch, critics, critic_optimizer, step, recipe, ramp):
-        """One critic update, then backward of ``loss`` plus the balanced GAN term."""
-        wave = auxiliary["wave"]
-        fake, real, index = crops(wave, batch["wave"], batch["frame_lengths"] * self.model.config.hop, recipe["crop_samples"], recipe["crops"])
-        return adversarial_backward(loss, auxiliary["reconstruction"], wave, fake, real, index, critics, critic_optimizer, ramp, recipe)
-
-
 def grid_consistency(rate, window, generator, wave, features, style, source, voiced, bands=((1000., 4500.),)):
     """The generator's sensitivity to its own output grid, as a loss (Codex, round 5). The first
     two utterances are rendered again from the same excitation and input, delayed by
@@ -245,7 +181,7 @@ class StyleTrainingSystem(nn.Module):
         self.style_encoder = channels_last(StyleEncoder(config))   # acoustic
         self.heard = Reading(config.style_prosody_channels + 5, len(config.speakers))
         self.mel_convergence = MelConvergenceLoss(config.sample_rate)
-        self.spectral = SpectralLoss(config.sample_rate)   # metrics comparable with TinyVoca runs
+        self.spectral = SpectralLoss(config.sample_rate)
         self.register_buffer("shift_window", torch.hann_window(512), persistent=False)
 
     def critics(self):
@@ -370,18 +306,6 @@ class StyleTrainingSystem(nn.Module):
                           critic_grad_norm=critic_grad, gan_scale=scale)
 
 
-TRAINING_SYSTEMS = {"tinyvoca": TrainingSystem, "styletts": StyleTrainingSystem}
-
-
-def crops(fake, real, lengths, size, count):
-    """Aligned random windows [B*count, size] from generated and recorded audio,
-    plus the sample indices they cover ([B, count*size])."""
-    size = min(size, int(lengths.min()))
-    start = (torch.rand(len(lengths), count, device=fake.device) * (lengths[:, None] - size + 1)).long()
-    index = (start[..., None] + torch.arange(size, device=fake.device)).flatten(1)
-    return fake.gather(1, index).view(-1, size), real.gather(1, index).view(-1, size), index
-
-
 def learning_rate(step, base, warmup, half_life, start=0):
     """Linear warm-up from ``start`` (0, or the step a run was branched at),
     then halving every ``half_life`` steps."""
@@ -391,49 +315,6 @@ def learning_rate(step, base, warmup, half_life, start=0):
 def teacher_probability(step, hold, ramp, final):
     """1 while the prosody predictor is still poor, then down to ``final``."""
     return 1.0 if step < hold else max(final, 1.0 - (1.0 - final) * (step - hold) / max(ramp, 1))
-
-
-def adversarial_backward(loss, reconstruction, wave, fake, real, index, critics, critic_optimizer, ramp, recipe):
-    """TinyVoca's critics (``Discriminators``): one update on the windows
-    ``fake``/``real`` (taken from ``wave`` at ``index``), then backward of
-    ``loss`` plus the balanced generator GAN term. Returns the total loss and the GAN metrics."""
-    critic_optimizer.zero_grad(set_to_none=True)
-    d_loss = discriminator_loss(critics(real), critics(fake.detach()))
-    d_loss.backward()
-    critic_grad = nn.utils.clip_grad_norm_(critics.parameters(), 10)
-    critic_optimizer.step()
-    critics.requires_grad_(False)
-    try:
-        with torch.no_grad():
-            real_features = critics(real)
-        adversarial, matching = generator_gan_loss(real_features, critics(fake))
-        loss, balance = balanced_backward(loss, reconstruction, adversarial + recipe["feature_matching"] * matching, wave, index, ramp, recipe)
-    finally:
-        critics.requires_grad_(True)
-    return loss, dict(discriminator=d_loss, adversarial=adversarial, feature_matching=matching, critic_grad_norm=critic_grad, **balance)
-
-
-def balanced_backward(loss, reconstruction, gan, wave, index, ramp, recipe):
-    """Backward of ``loss`` plus the generator's GAN term ``gan``, scaled so that
-    its gradient at the waveform ``wave`` (inside the critics' windows ``index``,
-    or all of it) is ``ramp * gan_ratio`` times the ``reconstruction`` term's,
-    at most ``gan_scale_max``. Fixed weights cannot hold that balance: measured
-    at the waveform, a fixed adversarial gradient was under 1% of the spectral
-    one for TinyVoca, i.e. switched off. Everything stays on the GPU, so the
-    step can be captured; ``ramp`` is a tensor in graphs.
-
-    The GAN gradient at the waveform is computed once and sent down the
-    generator with the rest of the loss's in one backward pass. Returns the total
-    loss and the metrics: the scale, and the unscaled gradient ratio."""
-    def at(term):
-        gradient = torch.autograd.grad(term, wave, retain_graph=True)[0]
-        return gradient, (gradient if index is None else gradient.gather(1, index)).norm()
-    _, reconstruction_norm = at(reconstruction)
-    gan_gradient, gan_norm = at(gan)
-    ratio = gan_norm / reconstruction_norm.clamp_min(1e-12)
-    scale = (recipe["gan_ratio"] * ramp / ratio.clamp_min(1e-12)).clamp(max=recipe["gan_scale_max"]).detach()
-    torch.autograd.backward([loss, wave], [None, scale * gan_gradient])
-    return loss.detach() + scale * gan.detach(), dict(gan_scale=scale, gan_gradient_ratio=ratio.detach())
 
 
 def schedule(optimizer, critic_optimizer, step, recipe):
@@ -761,14 +642,8 @@ def main():
     parser.add_argument("--grad-clip", type=float, default=10.0)
     parser.add_argument("--weights", type=json.loads, default={}, help="JSON overrides for the loss weights, e.g. '{\"mel\": 5}'")
     parser.add_argument("--gan-start", type=int, default=8000)
-    parser.add_argument("--gan-ratio", type=float, default=0.7, help="tinyvoca: adversarial gradient as a fraction of the "
-                        "reconstruction gradient at the waveform (styletts: fixed weights, --weights gan / slm_gan)")
     parser.add_argument("--gan-ramp", type=int, default=3000, help="Steps over which the adversarial terms fade in while the critics warm up")
-    parser.add_argument("--feature-matching", type=float, help="Feature-matching weight inside the adversarial term "
-                        "(default: the architecture's, TrainingSystem.FEATURE_MATCHING / StyleTrainingSystem.FEATURE_MATCHING)")
-    parser.add_argument("--gan-scale-max", type=float, default=2000.0, help="tinyvoca: the balanced GAN term's largest scale")
-    parser.add_argument("--crop-samples", type=int, default=8192)
-    parser.add_argument("--crops", type=int, default=2, help="Discriminator windows per utterance")
+    parser.add_argument("--feature-matching", type=float, default=StyleTrainingSystem.FEATURE_MATCHING)
     parser.add_argument("--teacher-hold", type=int, default=3000, help="Steps with recorded prosody conditioning only")
     parser.add_argument("--teacher-ramp", type=int, default=7000)
     parser.add_argument("--teacher-final", type=float, default=0.0, help="Share of utterances still conditioned on recorded prosody "
@@ -800,13 +675,11 @@ def main():
     parser.add_argument("--new-data", action="store_true", help="With --init-from: the checkpoint comes from a different annotation "
                         "run or front end (same symbol inventory)")
     parser.add_argument("--stop-file", type=Path, help="Save and exit after a step when this file appears")
-    parser.add_argument("--recorded-voicing", action="store_true", help="Use the pitch tracker's voicing as it is, "
-                        "without marking vowel frames voiced")
     parser.add_argument("--no-preload", action="store_true", help="Load feature files lazily instead of before the first step")
     parser.add_argument("--cuda-graphs", action="store_true", help="Replay the training step from CUDA graphs (styletts on a GPU)")
     parser.add_argument("--bf16", action="store_true", help="Mixed precision: bfloat16 matrix products and convolutions")
     args = parser.parse_args()
-    if min(args.steps, args.batch_frames, args.max_batch, args.save_every, args.keep_every, args.log_every, args.crops, args.gan_ramp) < 1:
+    if min(args.steps, args.batch_frames, args.max_batch, args.save_every, args.keep_every, args.log_every, args.gan_ramp) < 1:
         parser.error("steps, batch limits and intervals must be positive")
     if args.max_seconds <= 0 or args.learning_rate <= 0 or args.lr_half_life <= 0 or not 0 <= args.teacher_final <= 1:
         parser.error("time cap, learning rate and half life must be positive; teacher_final in [0, 1]")
@@ -836,21 +709,19 @@ def main():
     if args.phoneme_encoder:
         pretrained = torch.load(args.phoneme_encoder, map_location="cpu", weights_only=True)
         e = pretrained["config"]
-        c = dataclasses.replace(c, phoneme_encoder_layers=pretrained["layers"], phoneme_encoder_distinct=pretrained.get("distinct", 0),
+        c = dataclasses.replace(c, phoneme_encoder_layers=pretrained["layers"],
                                 phoneme_encoder_width=e["channels"],
                                 phoneme_encoder_heads=e["heads"], phoneme_encoder_feedforward=e["feedforward"])
-    weights = TRAINING_SYSTEMS[c.architecture].WEIGHTS
+    weights = StyleTrainingSystem.WEIGHTS
     if set(args.weights) - set(weights):
         parser.error(f"--weights may only override {sorted(weights)}")
-    if args.feature_matching is None:
-        args.feature_matching = TRAINING_SYSTEMS[c.architecture].FEATURE_MATCHING
-    if min(args.gan_ratio, args.feature_matching, args.gan_scale_max, args.sampling_alpha) < 0:
+    if min(args.feature_matching, args.sampling_alpha) < 0:
         parser.error("GAN settings and the sampling alpha must be non-negative")
     torch.manual_seed(args.seed)
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
-    train = AnnotatedDataset(args.train, c, voiced_vowels=not args.recorded_voicing)
-    validation = AnnotatedDataset(args.validation, c, voiced_vowels=not args.recorded_voicing, reference=train.reference)
+    train = AnnotatedDataset(args.train, c, voiced_vowels=True)
+    validation = AnnotatedDataset(args.validation, c, voiced_vowels=True, reference=train.reference)
     check_leakage(train, validation)
     if train.annotation != validation.annotation:
         raise ValueError("train and validation manifests come from different annotation runs")
@@ -862,7 +733,7 @@ def main():
     if not args.no_preload:
         train.preload(pool)
         validation.preload(sorted(set(validation_indices) | set(deployed_indices)))
-    system = TRAINING_SYSTEMS[c.architecture](c).to(args.device)
+    system = StyleTrainingSystem(c).to(args.device)
     critics = system.critics().to(args.device)
     count = sum(p.numel() for p in system.model.parameters())
     if count > system.model.PARAMETER_BUDGET:
@@ -883,12 +754,11 @@ def main():
                             args.batch_frames, args.max_batch, args.seed, args.sampling_alpha)
     fingerprints = [train.fingerprint, validation.fingerprint]
     recipe = {key: getattr(args, key) for key in ("batch_frames", "max_batch", "learning_rate", "warmup", "lr_half_life", "grad_clip",
-                                                   "gan_start", "gan_ratio", "gan_ramp", "feature_matching", "gan_scale_max",
-                                                   "crop_samples", "crops", "teacher_hold", "teacher_ramp", "teacher_final",
+                                                   "gan_start", "gan_ramp", "feature_matching",
+                                                   "teacher_hold", "teacher_ramp", "teacher_final",
                                                    "word_teacher_hold", "word_teacher_ramp", "sampling_alpha",
                                                    "subset", "validation_size", "seed", "ema_decay", "phoneme_encoder_lr_scale", "bf16",
                                                    "fixed_style_hold", "fixed_style_ramp", "delivery_hold", "delivery_ramp", "critic_share", "deployed_size")}
-    recipe["voiced_vowel_targets"] = not args.recorded_voicing
     recipe["weights"] = {**weights, **{key: float(value) for key, value in args.weights.items()}}
     recipe["branched_from"] = None
     tracker = start_tracking(args.output.name, {"model": c.to_dict(), "recipe": recipe})

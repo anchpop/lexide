@@ -141,7 +141,7 @@ def main():
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--reuse", type=Path, nargs="*", default=[], help="Earlier builds (outputs of this) to take acoustic features from")
     args = parser.parse_args()
-    c = Config()
+    c = Config(feature_version=3, f0_max=600.)
     roots = []
     for build in args.reuse:
         settings = {json.loads(line)["acoustic"] for split in ("train", "validation") for line in open(build / f"{split}.jsonl")}

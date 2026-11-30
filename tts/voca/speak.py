@@ -34,7 +34,7 @@ def load_model(path, device="cpu"):
 
 
 def speak(model, grams, device="cpu", speaker=None, speed=1.0, pitch_range=1.0, seed=0, comma_pause=COMMA_PAUSE, stop_pause=STOP_PAUSE,
-          refiner=None, pitch_jitter=0.0, take=0):
+          pitch_jitter=0.0, take=0):
     """``speaker``: a name from the model's configuration (default: its first)."""
     phonemized = tokenize(grams)
     tokens = torch.tensor([phonemized.ids], device=device)
@@ -45,8 +45,6 @@ def speak(model, grams, device="cpu", speaker=None, speed=1.0, pitch_range=1.0, 
     audio, lengths, details = model.synthesize(tokens, lexical, torch.tensor([len(phonemized)], device=device),
                                                torch.tensor([speaker], device=device), speed, 0.0, seed, pitch_range,
                                                pitch_jitter=pitch_jitter, comma_pause=comma_pause, stop_pause=stop_pause, take=take)
-    if refiner is not None:
-        audio = refiner.refine(audio, details["acoustic"].float(), details["frame_lengths"], seed=seed)
     audio = audio[0, :int(lengths[0])].cpu().numpy()
     audio = audio[leading_silence(audio, details["durations"][0].cpu().numpy(), phonemized.ids, model) * model.config.hop:]
     return audio * min(1.0, 0.99 / max(float(np.abs(audio).max()), 1e-9)), details
@@ -78,13 +76,8 @@ def main():
     parser.add_argument("--pitch-range", type=float, default=1.0)
     parser.add_argument("--pitch-jitter", type=float, default=0.0, help="random pitch wobble for the oscillator, in semitones")
     parser.add_argument("--take", type=int, default=0, help="another take, another delivery of every sentence")
-    parser.add_argument("--refiner", type=Path, help="voca.refine checkpoint trained on this --checkpoint")
     args = parser.parse_args()
     model = load_model(args.checkpoint, args.device)
-    refiner = None
-    if args.refiner:
-        from .refine import load_refiner
-        refiner = load_refiner(args.refiner, args.device)
     args.output.mkdir(parents=True, exist_ok=True)
     rows = [json.loads(l) for l in open(args.script, encoding="utf-8")]
     rows = [r for r in rows if args.split is None or r.get("split") == args.split][:args.limit]
@@ -92,7 +85,7 @@ def main():
     with open(args.output / "manifest.jsonl", "w", encoding="utf-8") as manifest:
         for n, row in enumerate(rows):
             start = time.perf_counter()
-            audio, _ = speak(model, row["grams"], args.device, args.speaker, pitch_range=args.pitch_range, refiner=refiner, take=len(rows) * args.take + n,
+            audio, _ = speak(model, row["grams"], args.device, args.speaker, pitch_range=args.pitch_range, take=len(rows) * args.take + n,
                              pitch_jitter=args.pitch_jitter)
             compute += time.perf_counter() - start
             seconds += len(audio) / model.config.sample_rate

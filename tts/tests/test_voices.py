@@ -1,11 +1,9 @@
-"""Several voices in one model: balanced sampling, per-voice styles and validation sampling,
-TinyVoca's GAN balance, and the StyleTTS schedules (GAN ramp, fixed styles) under CUDA graphs."""
+"""Voice sampling, conditioning, prosody and training schedules under CUDA graphs."""
 
 import collections
 import dataclasses
 import json
 import math
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,9 +12,8 @@ import torch
 from voca.config import Config
 from voca.data import BucketSampler, TemperedSampler, collate
 from voca.text import BOS, EOS, PHONES, SYMBOL_TO_ID, LEXICAL
-from voca.train import TRAINING_SYSTEMS, GraphedSteps, adamw, balanced_backward, balanced_indices
+from voca.train import StyleTrainingSystem, GraphedSteps, adamw, balanced_indices
 
-ROOT = Path(__file__).parents[1]
 
 
 def test_tempered_shares():
@@ -67,7 +64,7 @@ def test_balanced_indices_per_voice():
 
 
 def small_config(speakers=("achernar", "kore")):
-    c = Config.from_dict(json.loads((ROOT / "configs/styletts.json").read_text()))
+    c = Config()
     return dataclasses.replace(c, speakers=speakers, channels=64, feedforward=128, encoder_layers=2, style_dim=32, style_prosody_channels=64,
                                style_prosody_layers=2, decoder_channels=64, generator_channels=32, style_encoder_channels=16,
                                style_encoder_max=64, crop_frames=96, phoneme_encoder_layers=0)
@@ -81,27 +78,6 @@ def test_each_voice_keeps_its_own_style():
     assert model.style[1].abs().max() == 0     # unseen in this batch: unchanged
 
 
-def test_balanced_backward_is_the_scaled_gan_term():
-    """One backward of loss with the GAN gradient sent in at the waveform equals backward of
-    loss + scale * gan, with scale = ratio * ramp * |grad reconstruction| / |grad gan| at the waveform."""
-    torch.manual_seed(0)
-    weight = torch.randn(16, requires_grad=True)
-
-    def terms():
-        wave = (weight[None] * torch.linspace(0, 1, 16)[:, None]).sum(0, keepdim=True).tanh()
-        reconstruction = (wave - 0.3).square().sum()
-        return wave, reconstruction, reconstruction + weight.square().sum(), (wave.sin() * 3).sum()
-    recipe = {"gan_ratio": 0.7, "gan_scale_max": 1e6}
-    wave, reconstruction, loss, gan = terms()
-    _, metrics = balanced_backward(loss, reconstruction, gan, wave, None, 0.5, recipe)
-    ours, weight.grad = weight.grad.clone(), None
-    wave, reconstruction, loss, gan = terms()
-    g_rec = torch.autograd.grad(reconstruction, wave, retain_graph=True)[0].norm()
-    g_gan = torch.autograd.grad(gan, wave, retain_graph=True)[0].norm()
-    scale = 0.7 * 0.5 * g_rec / g_gan
-    (loss + scale * gan).backward()
-    assert torch.allclose(metrics["gan_scale"], scale) and torch.allclose(metrics["gan_gradient_ratio"], g_gan / g_rec)
-    assert torch.allclose(ours, weight.grad, atol=1e-6)
 
 
 def synthetic_item(speaker, phones=12, frames=120, seed=0):
@@ -123,7 +99,7 @@ def test_schedules_under_graphs():
     chance, not at the values the graph was captured with."""
     torch.manual_seed(0)
     c = small_config()
-    system = TRAINING_SYSTEMS["styletts"](c).cuda().train()
+    system = StyleTrainingSystem(c).cuda().train()
     critics = system.critics().cuda()
     optimizer = adamw([{"params": list(system.parameters()), "scale": 1.0}], "cuda", lr=1e-6, betas=(0.8, 0.99), weight_decay=0.01)
     critic_optimizer = adamw([{"params": list(critics.parameters())}], "cuda", lr=1e-6, betas=(0.8, 0.99), weight_decay=0.0)
@@ -140,26 +116,6 @@ def test_schedules_under_graphs():
     assert len(graphed.graphs) == 1
 
 
-def test_no_aliased_source_line():
-    """A held 147 Hz vowel: before the coarse (stride-4) source injection, the coefficient streams keep
-    almost nothing above the decimated Nyquist, where it would fold into an inharmonic line."""
-    from voca.styletts import Generator
-    c = small_config()
-    generator = Generator(c).eval()
-    stride = math.prod(c.generator_rates[1:])
-    frames = 80
-    with torch.no_grad():
-        source = generator.m_source(torch.full((1, frames), 147.0), torch.ones(1, frames), torch.zeros(1, c.generator_channels, frames))
-        spectrum = torch.stft(source, generator.fft, generator.hop, window=generator.window, return_complex=True)
-        streams = torch.cat((spectrum.real, spectrum.imag), dim=1)
-
-        def folding(x):    # power above the decimated Nyquist over power below, at the stream rate
-            power = torch.fft.rfft(x - x.mean(-1, keepdim=True)).abs().square().sum(1)[0]
-            rate = c.sample_rate / generator.hop
-            above = torch.fft.rfftfreq(x.shape[-1], 1 / rate) > rate / stride / 2
-            return float(power[above].sum() / power[~above].sum())
-        assert folding(streams) > 0.2
-        assert folding(generator.anti_alias[0](streams)) < 0.01
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graphs")
@@ -172,7 +128,7 @@ def test_graphs_survive_a_full_fft_plan_cache():
     cache.clear()
     cache.max_size = 400
     try:
-        system = TRAINING_SYSTEMS["styletts"](small_config()).cuda().train()
+        system = StyleTrainingSystem(small_config()).cuda().train()
         critics = system.critics().cuda()
         optimizer = adamw([{"params": list(system.parameters()), "scale": 1.0}], "cuda", lr=1e-6, betas=(0.8, 0.99), weight_decay=0.01)
         critic_optimizer = adamw([{"params": list(critics.parameters())}], "cuda", lr=1e-6, betas=(0.8, 0.99), weight_decay=0.0)

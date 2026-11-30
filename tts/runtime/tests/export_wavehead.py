@@ -1,4 +1,4 @@
-"""Export the untrained v16 coefficient head for the per-runner CPU benchmark."""
+"""Export the untrained packed coefficient head for the per-runner CPU benchmark."""
 import sys
 from pathlib import Path
 
@@ -24,7 +24,7 @@ if __name__ == "__main__":
     torch.manual_seed(16)
     torch.set_num_threads(1)
     head = Head().eval()
-    with torch.no_grad():   # channel-varying norm gains, biases and residual scales, as in a trained head
+    with torch.no_grad():   # exercise channel-varying weights, biases and residual scales
         for p in head.parameters():
             p += 0.1 * torch.randn_like(p)
     inputs = [torch.randn(1, c, 94) for c in [144, 257, 257]]

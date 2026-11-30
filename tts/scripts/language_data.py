@@ -44,7 +44,9 @@ def main():
     parser.add_argument("--frames-parallel", type=int, default=4, help="concurrent phonetizer batches (the endpoint is production's)")
     args = parser.parse_args()
     for language in args.languages:
-        features = pathlib.Path("features") / FEATURES.format(language)
+        aligned = pathlib.Path("features") / FEATURES.format(language)
+
+        features = aligned.with_name(aligned.name + "_crepe")
 
         def run(*command):
             print("+", " ".join(command), flush=True)
@@ -62,7 +64,9 @@ def main():
                 for voice in VOICES:
                     run("scripts/fetch_frames.py", str(clips(language, voice)), "--language", language, "--parallel", str(args.frames_parallel))
             elif stage == "build" and not (features / "annotations.json").exists():
-                run("-m", "voca.build", "--set", *(str(clips(language, v)) for v in VOICES), "--output", str(features), "--workers", "22")
+                if not (aligned / "annotations.json").exists():
+                    run("-m", "voca.build", "--set", *(str(clips(language, v)) for v in VOICES), "--output", str(aligned), "--workers", "22")
+                run("scripts/crepe_features.py", str(aligned), str(features))
             elif stage == "push" and not (features / "pushed").exists():
                 run("scripts/push_features.py", str(features))
                 (features / "pushed").touch()

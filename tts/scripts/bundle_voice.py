@@ -12,7 +12,7 @@ def bundle(stages, destination):
     config = json.loads((stages / "model.json").read_text())
     if config["fingerprint"] != frontend_fingerprint():
         raise ValueError("Exported model and current tokenizer have different fingerprints")
-    graphs = {name: (stages / f"{name}.onnx").read_bytes() for name in ("encode", "predict", "melody", "blend", "render")}
+    graphs = {name: (stages / f"{name}.onnx").read_bytes() for name in ("encode", "predict", "melody", "render")}
     config.update(frontend=frontend_spec(), graphs={name: len(data) for name, data in graphs.items()})
     if config.get("hints") is False:
         language = config["frontend"]["language"]

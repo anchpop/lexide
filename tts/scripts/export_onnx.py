@@ -32,22 +32,15 @@ class Predict(Stage):
     def forward(self, tokens, text, speaker, draw, speed, comma_pause, stop_pause):
         mask = torch.ones_like(tokens, dtype=torch.bool)
         words = self.model.words(tokens, mask)
-        return (*self.model.predict_reading(text, speaker, draw, words, None, mask, tokens,
-                                            speed, comma_pause, stop_pause), words.index)
+        return self.model.predict_reading(text, speaker, draw, words, None, mask, tokens,
+                                            speed, comma_pause, stop_pause)
 
 
 class Melody(Stage):
-    def forward(self, tokens, states, durations, owner, style, word_index, voiced_vowels, pitch_range):
+    def forward(self, tokens, states, durations, owner, style, voiced_vowels, pitch_range):
         m = self.model
         mask = torch.ones_like(owner, dtype=torch.bool)
-        prosody = m.reading_prosody(states, durations, owner, style, None, tokens, mask, voiced_vowels, pitch_range)
-        final, rising = m.ending(prosody, word_index, owner)
-        return prosody, final, rising
-
-
-class Blend(Stage):
-    def forward(self, prosody, durations, owner, final, typical, typical_durations):
-        return self.model.blend_ending(prosody, durations, owner, final, typical, typical_durations)
+        return m.reading_prosody(states, durations, owner, style, None, tokens, mask, voiced_vowels, pitch_range)
 
 
 class Render(Stage):
@@ -71,14 +64,13 @@ class Render(Stage):
         pitch = condition[..., 0] + pitch_shift
         condition = torch.cat((pitch[..., None], condition[..., 1:]), -1)
         features = m.decoder.features(text, condition, acoustic)
-        source = g.m_source(m.frequency(pitch), condition[..., 1], features, noise)
-        pad = g.fft // 2
-        har = F.conv1d(F.pad(source[:, None], (pad, pad), mode='reflect'), self.analysis, stride=g.hop)
-        mag, phase = g.coefficients(features, acoustic, har)
-        spectrum = torch.cat((mag * phase.cos(), mag * phase.sin()), 1)
+        source = g.excitation(m.frequency(pitch), condition[..., 1], features, white=noise)
+        pad = g.hop // 2
+        real, imag = F.conv1d(F.pad(source[:, None], (pad, pad)), self.analysis, stride=g.hop).chunk(2, 1)
+        spectrum = g.coefficients(features, real, imag).flatten(1, 2)
         wave = F.conv_transpose1d(spectrum, self.synthesis, stride=g.hop)
-        envelope = F.conv_transpose1d(torch.ones_like(mag[:, :1]), g.window.square()[None, None], stride=g.hop)
-        return (wave[:, 0, pad:-pad] / envelope[:, 0, pad:-pad])
+        envelope = F.conv_transpose1d(torch.ones_like(spectrum[:, :1]), g.window.square()[None, None], stride=g.hop)
+        return wave[:, 0, pad:-pad] / envelope[:, 0, pad:-pad]
 
 
 def pack_weights(path, precision):
@@ -136,8 +128,7 @@ def export(checkpoint, out, weights):
         torch.onnx.export(module, values, path, dynamo=False, opset_version=18,
                           input_names=list(inputs), output_names=outputs, dynamic_axes=axis)
         if weights == "compact":
-            # 8-bit weights on the text side; the renderer stays fp16: its 8-bit rounding error repeats with the
-            # generator's 16-sample stride and is heard as a buzz (steady tones at multiples of 1.5 kHz).
+            # Keep spectral weights in fp16 to preserve waveform precision.
             pack_weights(path, "fp16" if name == "render" else "int8")
         return module(*values)
 
@@ -149,19 +140,16 @@ def export(checkpoint, out, weights):
     hidden, text, mean, _, acoustic = stage(
         'encode', Encode(m), dict(tokens=tokens, lexical=lexical, speaker=speaker),
         ['hidden', 'text', 'mean', 'scale', 'acoustic'], dict.fromkeys(['tokens', 'lexical', 'hidden', 'text'], n))
-    style, states, durations, words = stage(
+    style, states, durations = stage(
         'predict', Predict(m), dict(tokens=tokens, text=text, speaker=speaker, draw=mean,
                                     speed=torch.tensor(1.), comma_pause=torch.tensor(.15), stop_pause=torch.tensor(.3)),
-        ['style', 'states', 'durations', 'word_index'], dict.fromkeys(['tokens', 'text', 'states', 'durations', 'word_index'], n))
+        ['style', 'states', 'durations'], dict.fromkeys(['tokens', 'text', 'states', 'durations'], n))
 
     owner = torch.repeat_interleave(torch.arange(tokens.shape[1]), durations[0])[None]
-    prosody, final, _ = stage(
+    prosody = stage(
         'melody', Melody(m), dict(tokens=tokens, states=states, durations=durations, owner=owner, style=style,
-                                  word_index=words, voiced_vowels=torch.tensor(True), pitch_range=torch.tensor(1.1)),
-        ['prosody', 'final', 'rising'], dict(tokens=n, states=n, durations=n, owner=f, word_index=n, prosody=f, final=f))
-    stage('blend', Blend(m), dict(prosody=prosody, durations=durations, owner=owner, final=final,
-                                  typical=prosody.clone(), typical_durations=durations.clone()),
-          ['blended'], dict(prosody=f, durations=n, owner=f, final=f, typical={1: 'typical_frames'}, typical_durations=n, blended=f))
+                                  voiced_vowels=torch.tensor(True), pitch_range=torch.tensor(1.1)),
+        ['prosody'], dict(tokens=n, states=n, durations=n, owner=f, prosody=f))
     noise = torch.randn(1, 1, owner.shape[1] * c.hop)
     stage('render', Render(m), dict(tokens=tokens, hidden=hidden, durations=durations, owner=owner, prosody=prosody,
                                     acoustic=acoustic, pitch_shift=torch.zeros(1, 1), noise=noise),
