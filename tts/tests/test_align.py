@@ -1,7 +1,7 @@
-"""Phone durations from CTC spans (voca.align.assemble)."""
+"""Phone durations from CTC spans (pizza.align.assemble)."""
 import numpy as np
-from voca.align import AlignmentSettings, assemble
-from voca.text import BOS, EOS, PHONE_SET
+from pizza.align import AlignmentSettings, assemble
+from pizza.text import BOS, EOS, PHONE_SET
 
 HOP, RATE, STRIDE = 256, 24000, 0.02
 V, T = "æ", "t"

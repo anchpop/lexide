@@ -4,7 +4,7 @@
 
 The non-English sentences in tests/data are excerpts of yap pack dumps
 (dump_sentence_phonemes: jpn_for_eng, zho-hans_for_eng, tha_for_eng). They are
-tokenized in a subprocess whose frontend is their language's (VOCA_LANGUAGE).
+tokenized in a subprocess whose frontend is their language's (PIZZA_LANGUAGE).
 """
 
 import json
@@ -15,7 +15,7 @@ import sys
 
 import pytest
 
-from voca.text import (BETWEEN_GRAMS, NUCLEUS, PHRASE_START, POS_ID, POS_OTHER, PUNCTUATION, RARITY_BUCKETS, SP, SPECIALS, WITHIN_GRAM,
+from pizza.text import (BETWEEN_GRAMS, NUCLEUS, PHRASE_START, POS_ID, POS_OTHER, PUNCTUATION, RARITY_BUCKETS, SP, SPECIALS, WITHIN_GRAM,
                        frontend_fingerprint, parse_phone, punctuation_of, rarity_bucket, tokenize)
 
 DATA = Path(__file__).with_name("data")
@@ -88,16 +88,16 @@ def serialize(symbol, stress, tone, accent):
 
 
 def in_language(language, script, *args):
-    """Run ``script`` in a process whose frontend is ``language``'s (VOCA_LANGUAGE); its stdout as JSON."""
-    env = {**os.environ, "PYTHONPATH": str(ROOT), "VOCA_LANGUAGE": language}
+    """Run ``script`` in a process whose frontend is ``language``'s (PIZZA_LANGUAGE); its stdout as JSON."""
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "PIZZA_LANGUAGE": language}
     result = subprocess.run([sys.executable, "-c", script, *map(str, args)], cwd=ROOT, env=env, check=True, capture_output=True, text=True)
     return json.loads(result.stdout)
 
 
 @pytest.fixture(scope="module")
 def other_languages():
-    """Each language's sentences tokenized by its own frontend (its inventory in voca/inventories)."""
-    script = ("import json, sys; from voca.text import ALWAYS_VOICED, VOWELS, tokenize\n"
+    """Each language's sentences tokenized by its own frontend (its inventory in pizza/inventories)."""
+    script = ("import json, sys; from pizza.text import ALWAYS_VOICED, VOWELS, tokenize\n"
               "rows = [json.loads(l) for l in open(sys.argv[1], encoding='utf-8')]\n"
               "print(json.dumps({'vowels': VOWELS, 'always_voiced': ALWAYS_VOICED,\n"
               "                  'rows': [{**r, 'tokens': tokenize(r['grams']).__dict__} for r in rows]}, ensure_ascii=False))")
@@ -107,14 +107,14 @@ def other_languages():
 
 def test_each_language_has_its_own_frontend():
     """One inventory per language: its own phones, and a fingerprint no other language's model shares."""
-    script = "import json; from voca.text import LANGUAGE, PHONES, frontend_fingerprint; print(json.dumps([LANGUAGE, PHONES, frontend_fingerprint()]))"
+    script = "import json; from pizza.text import LANGUAGE, PHONES, frontend_fingerprint; print(json.dumps([LANGUAGE, PHONES, frontend_fingerprint()]))"
     english, japanese = in_language("eng", script), in_language("jpn", script)
     assert english[0] == "eng" and japanese[0] == "jpn"
     assert "ð" in english[1] and "ð" not in japanese[1] and "ɯ̥ᵝ" in japanese[1]
     assert english[2] != japanese[2]
 
 
-WORDS = ("import json, sys; from voca.text import POS_ID, tokenize\n"
+WORDS = ("import json, sys; from pizza.text import POS_ID, tokenize\n"
          "p = tokenize([{'words': w, 'pos': t, 'count': 1, 'phonemes': ph} for w, t, ph in json.loads(sys.argv[1])])\n"
          "print(json.dumps([p.words, [POS_ID[t] for _, ts, _ in json.loads(sys.argv[1]) for t in ts], sorted(set(p.pos) - {0})]))")
 
@@ -141,7 +141,7 @@ def test_english_keeps_a_trailing_apostrophe_word_apart():
     assert p.words == ("the", "students'", "books")
 
 
-SYMBOLS_OF = ("import json, sys; from voca.text import tokenize\n"
+SYMBOLS_OF = ("import json, sys; from pizza.text import tokenize\n"
               "p = tokenize([{'words': w, 'pos': t, 'count': 1, 'phonemes': ph} for w, t, ph in json.loads(sys.argv[1])])\n"
               "print(json.dumps([p.symbols, p.words]))")
 
@@ -244,9 +244,9 @@ def test_boundary_type_tells_chunks_apart():
 
 
 def test_words_are_runs_of_phones():
-    """``voca.model.word_layout`` finds tokenize's word occurrences from the tokens alone, and phrases end at punctuation."""
+    """``pizza.model.word_layout`` finds tokenize's word occurrences from the tokens alone, and phrases end at punctuation."""
     import torch
-    from voca.model import word_layout
+    from pizza.model import word_layout
     for line in open(ROOT / "data/eng_script.jsonl", encoding="utf-8"):
         p = tokenize(json.loads(line)["grams"])
         assert word_layout(torch.tensor([p.ids]), torch.ones(1, len(p), dtype=torch.bool)).index[0].tolist() == list(p.word)
@@ -263,7 +263,7 @@ PUNCTUATION_OR_SPECIAL = set(SPECIALS) | set(PUNCTUATION)
 
 
 def test_spelling_keeps_marks_on_their_letters():
-    from voca.text import spells
+    from pizza.text import spells
     assert spells([{"words": ["café", ",", "yes"]}], "cafe\u0301, yes")
     assert not spells([{"words": ["aa", ",", "bb"]}], "a,abb")
     assert not spells([{"words": ["कि"]}], "क")

@@ -1,8 +1,8 @@
 import numpy as np
 import torch
 
-from voca import labels
-from voca.text import SYMBOL_TO_ID
+from pizza import labels
+from pizza.text import SYMBOL_TO_ID
 
 
 def test_bridged_obstruent_singleton_stays_voiced(tmp_path, monkeypatch):

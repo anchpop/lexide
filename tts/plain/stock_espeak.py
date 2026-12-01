@@ -37,7 +37,7 @@ VOWELS = set("aeiouyæɑɒɔəɚɛɜɪʊʌøœɐɨʉɯɤ")
 # Stock espeak's spelling of a phone our labels spell otherwise (the fork renamed them; same sound).
 RENAMES = {"rus": {"y": "ɨ", "ɭ": "ɫ", "ɭʲ": "ɫʲ", "ɭː": "ɫː", 'u"': "u", "ɪ^": "ɪ"}, "por": {"æ": "ɐ", "y": "ɪ"}}
 RENAME = RENAMES.get(LANGUAGE, {})
-INVENTORY = set(json.load(open(os.path.join(os.path.dirname(__file__), "..", "voca", "inventories", f"{LANGUAGE}.json")))["phones"])
+INVENTORY = set(json.load(open(os.path.join(os.path.dirname(__file__), "..", "pizza", "inventories", f"{LANGUAGE}.json")))["phones"])
 
 
 def parser_spec(language):

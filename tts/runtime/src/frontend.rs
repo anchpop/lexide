@@ -1,4 +1,4 @@
-//! The voice's tokenizer (voca/text.py's `tokenize`): yap grams to symbol ids and per-token lexical features.
+//! The voice's tokenizer (pizza/text.py's `tokenize`): yap grams to symbol ids and per-token lexical features.
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,7 +15,7 @@ pub struct Gram {
     pub phonemes: String,
 }
 
-/// The tokenizer spec bundled in the voice manifest (`frontend_spec()` in voca/text.py).
+/// The tokenizer spec bundled in the voice manifest (`frontend_spec()` in pizza/text.py).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Spec {

@@ -1,7 +1,7 @@
 """Training data: acoustic feature files joined with the annotation layer.
 
-Tokens, their features (``voca.text.LEXICAL``), word occurrences and durations
-come ONLY from an annotation manifest written by ``voca.build``. Word-level
+Tokens, their features (``pizza.text.LEXICAL``), word occurrences and durations
+come ONLY from an annotation manifest written by ``pizza.build``. Word-level
 prosody targets (``word_prosody``) are measured from the recording when an
 item is first loaded.
 """
@@ -29,7 +29,7 @@ SHAPES = ("level", "rise", "fall", "rise-fall", "fall-rise")
 SHAPE_SEMITONES = 1.0
 # Word-level prosody targets (``word_prosody``), the columns of item["word_prosody"].
 WORD_TARGETS = ("prominence", "shape", "excursion", "final")
-# Frames where the second tracker (voca.prepare.praat_pitch) is voiced too but
+# Frames where the second tracker (pizza.prepare.praat_pitch) is voiced too but
 # this far from pYIN: one of them made an error, usually an octave. Measured on
 # the 10 h Gemini set, 99% of such frames agree within 1.2 semitones and the
 # rest mostly differ by an octave, so the threshold barely matters.
@@ -100,7 +100,7 @@ def contour_shape(early, middle, late):
 
 
 def word_prosody(tokens, stress, durations, pitch, trusted, energy, reference):
-    """Per word occurrence of a recording (``voca.model.word_layout``), [W, 4]
+    """Per word occurrence of a recording (``pizza.model.word_layout``), [W, 4]
     (``WORD_TARGETS``), NaN where it cannot be measured. Pitch is the trusted frames only.
 
     * prominence: within its phrase, the z-scored sum of the z-scored peak pitch,
@@ -110,7 +110,7 @@ def word_prosody(tokens, stress, durations, pitch, trusted, energy, reference):
     * shape: the ``SHAPES`` class of its pitch (6+ frames);
     * excursion: P90 - P10 of its pitch in semitones (4+ frames);
     * final: on the last word of a phrase, the median of its last third of pitch
-      minus that of its first third (``voca.evaluate``'s final movement), semitones.
+      minus that of its first third (``pizza.evaluate``'s final movement), semitones.
     """
     layout = word_layout(tokens[None], torch.ones(1, len(tokens), dtype=torch.bool))
     count = int(layout.mask.sum())
@@ -163,7 +163,7 @@ class AnnotatedDataset:
         frontend = frontend_fingerprint()
         for row in self.rows:
             if "durations" not in row or row.get("frontend") != frontend:
-                raise ValueError(f"tokens were produced by a different front end (this one is {LANGUAGE}'s, VOCA_LANGUAGE); re-run annotation")
+                raise ValueError(f"tokens were produced by a different front end (this one is {LANGUAGE}'s, PIZZA_LANGUAGE); re-run annotation")
             if row.get("acoustic") != config.acoustic_fingerprint:
                 raise ValueError("acoustic feature settings differ from this configuration")
             if row.get("annotation") != self.annotation:

@@ -26,7 +26,7 @@ def extract(wave, config):
     prosody = np.stack((pitch, voiced.astype(np.float32), log_energy(wave, c)), axis=-1)
     return {"wave": torch.from_numpy(wave), "mel": torch.from_numpy(mel.astype(np.float32)),
             "prosody": torch.from_numpy(prosody.astype(np.float32)),
-            # A second tracker: where the two disagree, neither is trusted (voca.data).
+            # A second tracker: where the two disagree, neither is trusted (pizza.data).
             "pitch_check": torch.from_numpy(praat_pitch(wave, c).astype(np.float32))}
 
 

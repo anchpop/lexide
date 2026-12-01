@@ -1,4 +1,4 @@
-"""Export one unpadded StyleVoca utterance at a time. Run with VOCA_LANGUAGE and PYTHONPATH=."""
+"""Export one unpadded StyleVoca utterance at a time. Run with PIZZA_LANGUAGE and PYTHONPATH=."""
 import argparse
 import json
 from pathlib import Path
@@ -8,8 +8,8 @@ from torch import nn
 from torch.nn import functional as F
 from torch.nn.utils import parametrize
 
-from voca.speak import load_model
-from voca.text import LEXICAL, frontend_fingerprint, frontend_identity
+from pizza.speak import load_model
+from pizza.text import LEXICAL, frontend_fingerprint, frontend_identity
 
 
 class Stage(nn.Module):

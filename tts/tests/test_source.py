@@ -2,8 +2,8 @@
 
 import torch
 
-from voca.config import Config
-from voca.wavehax import Wavehax
+from pizza.config import Config
+from pizza.wavehax import Wavehax
 
 
 def test_default_source_equals_zero_jitter():

@@ -7,7 +7,7 @@ on:
       - tagging/web-demo/**
       - tagging/lexide/src/pronunciation/**
       - tts/frontends/**
-      - tts/voca/inventories/**
+      - tts/pizza/inventories/**
       - tts/runtime/**
       - tts/web/**
       - tts/web-espeak/index.mjs

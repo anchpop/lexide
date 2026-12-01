@@ -123,7 +123,7 @@ class DurationEncoder(nn.Module):
 
 class WordProsody(nn.Module):
     """Per word occurrence: a prominence score (ranked within its phrase),
-    contour-shape logits (``voca.data.SHAPES``), pitch excursion and phrase-final
+    contour-shape logits (``pizza.data.SHAPES``), pitch excursion and phrase-final
     movement (both in ``WORD_SEMITONES``), from the token states pooled over the
     word and a convolution across neighbouring words. Its outputs, as
     ``word_features``, condition the durations and the F0/energy branches."""
@@ -154,7 +154,7 @@ def word_features(outputs, words):
 
 
 def target_features(targets, words):
-    """``voca.data.word_prosody`` targets [B, W, 4] -> the same features and where they were measured, ([B, W, F], [B, W, F])."""
+    """``pizza.data.word_prosody`` targets [B, W, 4] -> the same features and where they were measured, ([B, W, F], [B, W, F])."""
     valid = torch.isfinite(targets) & words.mask[..., None]
     t = targets.nan_to_num()
     shape = F.one_hot(t[..., 1].long().clamp(0, len(SHAPES) - 1), len(SHAPES)).float()
@@ -187,7 +187,7 @@ class ProsodyPredictor(nn.Module):
 
     def forward(self, text, style, lengths, mask, words, teacher=None):
         """text [B, N, d] -> token states [B, N, d + s + WORD_FEATURES] (to be repeated per frame), duration
-        logits [B, N, bins + 1], word outputs [B, W, WordProsody.OUTPUTS]. ``teacher``: (``voca.data.word_prosody``
+        logits [B, N, bins + 1], word outputs [B, W, WordProsody.OUTPUTS]. ``teacher``: (``pizza.data.word_prosody``
         targets [B, W, 4], [B] whether to use them): where measured, the recording's word features replace the predicted ones."""
         d = self.text_encoder(text, style, lengths, mask)
         outputs = self.words(torch.cat((text, d), dim=-1), words)
@@ -354,7 +354,7 @@ class StyleVoca(Voca):
 
     def __init__(self, config=Config()):
         """With ``phoneme_encoder_layers`` set, a phoneme encoder pretrained on text
-        (voca.phonebert) feeds the prosody predictor through ``bert_encoder``, as in
+        (pizza.phonebert) feeds the prosody predictor through ``bert_encoder``, as in
         Kokoro; without one, the predictor reads the text encoder."""
         super().__init__(config)
         c = config
@@ -452,4 +452,4 @@ class StyleVoca(Voca):
         wave = self.decoder.generator.render(features, acoustic_style, source)
         return wave, frame_lengths * self.config.hop, {"durations": durations, "prosody": prosody, "frame_mask": frame_mask,
                                                        "frame_lengths": frame_lengths,
-                                                       "generator": (features, acoustic_style, source)}   # voca.evaluate re-renders it
+                                                       "generator": (features, acoustic_style, source)}   # pizza.evaluate re-renders it

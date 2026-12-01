@@ -26,7 +26,7 @@ to g2p.
 * The phone inventory is data: `inventories/<language>.json`, written by
   `scripts/build_inventory.py` from the language's whole pack dump, so
   inference never meets a phone that training could not have seen.
-  Append-only. Each language's models have their own; ``VOCA_LANGUAGE`` picks it.
+  Append-only. Each language's models have their own; ``PIZZA_LANGUAGE`` picks it.
 """
 
 from dataclasses import dataclass
@@ -76,19 +76,19 @@ PHRASE_START, NUCLEUS = 1, 2
 HINTS = [list(LEXICAL).index(name) for name in ("pos", "rarity", "boundary")]
 
 # Every model speaks one language, and so does every process that trains, builds data for
-# or runs one: its tokens are that language's inventory (yap's code, as in voca/inventories/).
-LANGUAGE = os.environ.get("VOCA_LANGUAGE", "eng")
+# or runs one: its tokens are that language's inventory (yap's code, as in pizza/inventories/).
+LANGUAGE = os.environ.get("PIZZA_LANGUAGE", "eng")
 INVENTORY_PATH = Path(__file__).with_name("inventories") / f"{LANGUAGE}.json"
 _ELISION_ENDINGS = ("'", "’") if LANGUAGE in {"fra", "ita"} else ()
 _ATTACHED_TAGS = {"kor": frozenset({"ADP", "AUX"})}.get(LANGUAGE, frozenset())
 if not INVENTORY_PATH.exists():
-    raise ValueError(f"VOCA_LANGUAGE={LANGUAGE}: no inventory {INVENTORY_PATH} (scripts/build_inventory.py makes one from the pack dump)")
+    raise ValueError(f"PIZZA_LANGUAGE={LANGUAGE}: no inventory {INVENTORY_PATH} (scripts/build_inventory.py makes one from the pack dump)")
 _inventory = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
 PHONES = tuple(_inventory["phones"])
 VOWELS = tuple(_inventory["vowels"])
 # Phones whose frames are voiced by definition (the language's choice; see build_inventory).
 ALWAYS_VOICED = tuple(_inventory["always_voiced"])
-SONORANTS = tuple(_inventory["sonorants"])    # voiced too, but forced voiced only where the audio is (voca.data)
+SONORANTS = tuple(_inventory["sonorants"])    # voiced too, but forced voiced only where the audio is (pizza.data)
 SYMBOLS = SPECIALS + PUNCTUATION + PHONES
 SYMBOL_TO_ID = {symbol: index for index, symbol in enumerate(SYMBOLS)}
 PHONE_SET = frozenset(PHONES)

@@ -9,8 +9,8 @@ from pathlib import Path
 
 import torch
 
-from voca.config import Config
-from voca.crepe_pitch import track
+from pizza.config import Config
+from pizza.crepe_pitch import track
 
 
 def convert(stored, measured):

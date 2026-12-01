@@ -81,8 +81,8 @@ def prosody_terms(prediction, target, trusted, frame_mask, phrase):
 
 
 def word_terms(outputs, targets, words):
-    """Losses of the word head (``voca.styletts.WordProsody``) outputs [B, W, 8] against
-    ``voca.data.word_prosody`` targets [B, W, 4] on the batch's ``Words``, plus their metrics.
+    """Losses of the word head (``pizza.styletts.WordProsody``) outputs [B, W, 8] against
+    ``pizza.data.word_prosody`` targets [B, W, 4] on the batch's ``Words``, plus their metrics.
 
     Prominence is learned from comparisons inside each phrase: every pair of
     words is ordered as the recording orders them, weighted by how far apart they
@@ -155,7 +155,7 @@ class StyleTrainingSystem(nn.Module):
     (lambda_mel 5, lambda_ce 20, lambda_dur 1, lambda_gen 1, lambda_slm 1) and ours
     for the prosody targets. The style encoders, critics and speech model never ship.
 
-    The prosody predictor's style is a delivery (``voca.styletts.Delivery``) drawn from the posterior ``heard``,
+    The prosody predictor's style is a delivery (``pizza.styletts.Delivery``) drawn from the posterior ``heard``,
     which reads the recording's timing, pitch and energy; ``delivery`` is the weight of its divergence, in nats
     per sentence, from the prior that the text alone gives.
 
@@ -599,7 +599,7 @@ def validate(system, dataset, indices, device, weights, batch_size=8):
     ``teacher_forced`` conditions the decoder on recorded prosody, ``predicted``
     on the model's own; both use recorded durations and pitch for the oscillator
     so the spectra are comparable with the recording, which also means neither
-    is what a learner hears (``voca.evaluate`` scores that). Durations and
+    is what a learner hears (``pizza.evaluate`` scores that). Durations and
     pauses are the free-running predictors'; pitch and voicing are predicted at
     the recorded durations, over whole sentences. This is a
     training monitor; pronunciation is judged separately with ASR and by listening.
@@ -629,7 +629,7 @@ def main():
     parser.add_argument("--validation", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--config", type=Path)
-    parser.add_argument("--phoneme-encoder", type=Path, help="voca.phonebert encoder.pt to start the prosody predictor's text encoder from")
+    parser.add_argument("--phoneme-encoder", type=Path, help="pizza.phonebert encoder.pt to start the prosody predictor's text encoder from")
     parser.add_argument("--phoneme-encoder-lr-scale", type=float, default=0.1)
     parser.add_argument("--ema-decay", type=float, default=0.999, help="0 ships the raw weights")
     parser.add_argument("--device", default="cuda")
@@ -658,10 +658,10 @@ def main():
     parser.add_argument("--fixed-style-ramp", type=int, help="Steps of that rise (default: to 70%% of --steps)")
     parser.add_argument("--subset", type=int, help="Train on the first N utterances (balanced by voice): memorisation check")
     parser.add_argument("--sampling-alpha", type=float, default=0.5, help="Each voice is drawn with probability proportional "
-                        "to its hours to this power: 1 uniform by audio, 0 every voice equally (voca.data.TemperedSampler)")
+                        "to its hours to this power: 1 uniform by audio, 0 every voice equally (pizza.data.TemperedSampler)")
     parser.add_argument("--validation-size", type=int, default=32)
     parser.add_argument("--deployed-size", type=int, default=64, help="Held-out sentences of each voice the shipped weights synthesize "
-                        "at every save for the word-level prosody scores (voca.evaluate; 0: none)")
+                        "at every save for the word-level prosody scores (pizza.evaluate; 0: none)")
     parser.add_argument("--save-every", type=int, default=1000)
     parser.add_argument("--keep-every", type=int, default=10000, help="Keep a numbered checkpoint at this interval and at the GAN boundary")
     parser.add_argument("--log-every", type=int, default=10)
@@ -740,7 +740,7 @@ def main():
         raise ValueError(f"inference parameter budget exceeded: {count:,}")
     if args.phoneme_encoder:
         if pretrained.get("frontend") != frontend_fingerprint():
-            raise ValueError(f"{args.phoneme_encoder} was pretrained on another front end's tokens; retrain it (voca.phonebert)")
+            raise ValueError(f"{args.phoneme_encoder} was pretrained on another front end's tokens; retrain it (pizza.phonebert)")
         system.model.bert.load_state_dict(pretrained["encoder"])
     # StyleTTS 2 fine-tunes its pretrained PL-BERT at a tenth of the learning rate.
     encoder = getattr(system.model, "bert", None)
@@ -809,7 +809,7 @@ def main():
             recipe["branched_from"].update(frontend=state["frontend"], annotation=state["annotation"])
     if step >= args.steps:
         raise ValueError("checkpoint already reached requested total steps")
-    # The weights that ship, synthesizing as the app does, scored per word (voca.evaluate).
+    # The weights that ship, synthesizing as the app does, scored per word (pizza.evaluate).
     evaluation = DeployedEvaluation(validation, deployed_indices, c) if deployed_indices else None
     shipped = build_model(c).to(args.device).eval().requires_grad_(False)
     args.output.mkdir(parents=True, exist_ok=True)

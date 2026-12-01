@@ -12,14 +12,14 @@ from unittest.mock import patch
 WEB = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WEB.parent))
 from plain import stock_espeak as stock
-from voca import text
+from pizza import text
 
 CHECK = ["cargo", "run", "-q", "--release", "--manifest-path", WEB.parent / "runtime/Cargo.toml",
          "--example", "frontend_parity", "--"]
 scripts = Path(sys.argv[1])
 run = subprocess.run
 for language in stock.LANGUAGES:
-    os.environ.update(LANGUAGE_CODE=language, VOCA_LANGUAGE=language)
+    os.environ.update(LANGUAGE_CODE=language, PIZZA_LANGUAGE=language)
     importlib.reload(stock)
     importlib.reload(text)
     training, validation = [], []

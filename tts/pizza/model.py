@@ -13,7 +13,7 @@ class UtteranceTooLong(ValueError):
 
 
 def add_lexical_embeddings(module, channels):
-    """One embedding per parallel token feature (``voca.text.LEXICAL``) on ``module``.
+    """One embedding per parallel token feature (``pizza.text.LEXICAL``) on ``module``.
     Every feature but stress embeds "none" as zero, so a token without it (a
     language without tone, a pause without a part of speech, a masked word)
     gets nothing added."""
@@ -60,7 +60,7 @@ class Words:
 
 
 def word_layout(tokens, mask, phones=PHONE_TABLE, breaks=BREAK_TABLE):
-    """Word occurrences from the tokens alone, as ``voca.text.tokenize`` numbers
+    """Word occurrences from the tokens alone, as ``pizza.text.tokenize`` numbers
     them: a word is a maximal run of phones, because break tokens always
     separate words. Phrases end at ``PHRASE_BREAKS`` punctuation. ``phones`` and
     ``breaks`` are per-symbol tables on the tokens' device."""
@@ -158,7 +158,7 @@ class Stack(nn.Module):
 class Front(nn.Module):
     """``layers`` blocks before a text encoder, added to its input through a projection that starts at zero, so a model
     with a front starts as the one without. The phonemes-only model learns there what yap's hints told the original
-    (voca.distill)."""
+    (pizza.distill)."""
 
     def __init__(self, c, layers):
         super().__init__()

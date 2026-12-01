@@ -9,7 +9,7 @@ def check_format(state, what):
     """Refuse a checkpoint written by another model format."""
     if state.get("format_version") != CHECKPOINT_FORMAT:
         raise ValueError(f"{what} is format {state.get('format_version')}, this code reads format {CHECKPOINT_FORMAT} "
-                         "(see voca.config.CHECKPOINT_FORMAT); retrain it")
+                         "(see pizza.config.CHECKPOINT_FORMAT); retrain it")
 
 
 def _digest(value):
@@ -27,10 +27,10 @@ class Config:
     feature_version: int = 4
     f0_max: float = 1000.0
     speakers: tuple[str, ...] = ("achernar",)
-    hints: bool = True      # reads what only yap knows of the text (``voca.text.HINTS``), not just phonemes and punctuation
-    front_layers: int = 0   # layers in front of both text encoders (``model.Front``): the phonemes-only model's, distilled from a hinted one (voca.distill)
-    # Size of voca.text.SYMBOLS, which comes from the inventory file.
-    vocab_size: int = field(default_factory=lambda: len(__import__("voca.text", fromlist=["SYMBOLS"]).SYMBOLS))
+    hints: bool = True      # reads what only yap knows of the text (``pizza.text.HINTS``), not just phonemes and punctuation
+    front_layers: int = 0   # layers in front of both text encoders (``model.Front``): the phonemes-only model's, distilled from a hinted one (pizza.distill)
+    # Size of pizza.text.SYMBOLS, which comes from the inventory file.
+    vocab_size: int = field(default_factory=lambda: len(__import__("pizza.text", fromlist=["SYMBOLS"]).SYMBOLS))
     # Text encoder and frame-level transformer.
     channels: int = 192
     heads: int = 4
@@ -47,8 +47,8 @@ class Config:
     style_encoder_channels: int = 64      # training-only style encoders
     style_encoder_max: int = 512
     crop_frames: int = 256                # training window for the decoder (StyleTTS 2 trains on crops)
-    # A pretrained phoneme encoder (voca.phonebert) feeding the prosody predictor;
-    # 0 layers: none. voca.train --phoneme-encoder fills these from its checkpoint.
+    # A pretrained phoneme encoder (pizza.phonebert) feeding the prosody predictor;
+    # 0 layers: none. pizza.train --phoneme-encoder fills these from its checkpoint.
     phoneme_encoder_layers: int = 0
     phoneme_encoder_width: int = 256
     phoneme_encoder_heads: int = 4

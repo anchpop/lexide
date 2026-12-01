@@ -7,7 +7,7 @@ from pathlib import Path
 import soundfile as sf
 import torch
 
-from voca.speak import COMMA_PAUSE, STOP_PAUSE, leading_silence, load_model
+from pizza.speak import COMMA_PAUSE, STOP_PAUSE, leading_silence, load_model
 
 
 @torch.inference_mode()

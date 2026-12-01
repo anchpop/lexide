@@ -32,7 +32,7 @@ fn inventory(language: &str) -> &'static HashSet<String> {
             static PHONES: OnceLock<HashSet<String>> = OnceLock::new();
             PHONES.get_or_init(|| {
                 serde_json::from_str::<serde_json::Value>(include_str!(concat!(
-                    "../../voca/inventories/",
+                    "../../pizza/inventories/",
                     $language,
                     ".json"
                 )))

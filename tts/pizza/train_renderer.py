@@ -12,11 +12,11 @@ import soundfile as sf
 import torch
 from torch import nn
 
-from voca.data import BucketSampler, collate, pin, to_device
-from voca.losses import StyleCritics, slm_feature_loss
-from voca.speak import load_model, speak
-from voca.styletts import frames_of
-from voca.train import (
+from pizza.data import BucketSampler, collate, pin, to_device
+from pizza.losses import StyleCritics, slm_feature_loss
+from pizza.speak import load_model, speak
+from pizza.styletts import frames_of
+from pizza.train import (
     StyleTrainingSystem,
     adamw,
     atomic_save,
@@ -27,9 +27,9 @@ from voca.train import (
     update_ema,
 )
 
-from voca.augment import corrupt
-from voca.phonation import LabelledDataset, PhonationMel
-from voca.paradee_losses import buzz_losses
+from pizza.augment import corrupt
+from pizza.phonation import LabelledDataset, PhonationMel
+from pizza.paradee_losses import buzz_losses
 
 
 def phase_rate(step, length):

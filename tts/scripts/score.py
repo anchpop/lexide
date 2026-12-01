@@ -1,4 +1,4 @@
-"""Score a directory of synthesized clips (voca.speak output) two ways:
+"""Score a directory of synthesized clips (pizza.speak output) two ways:
 
 * Whisper (Groq whisper-large-v3) word error rate against the sentence text.
 * The lexide phonetizer: per-clip CTC log-likelihood of the intended phone
@@ -11,7 +11,7 @@ import argparse, base64, io, json, pathlib, re
 import numpy as np
 import requests
 
-from voca.text import bare_phones
+from pizza.text import bare_phones
 import soundfile as sf
 
 BATCH = "https://anchpop--wav2vec2-phoneme-wav2vec2phoneme-predict-batch.modal.run"

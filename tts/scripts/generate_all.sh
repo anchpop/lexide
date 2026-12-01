@@ -21,7 +21,7 @@ gate() {   # 200 clips through alignment: is the language usable?
   $PY scripts/generate.py data/scripts/${l}_achernar.jsonl data/${l}_gemini_achernar --provider gemini --language $l --voice Achernar \
     --limit 200 --workers 12 > "$LOG/gate-$l.log" 2>&1 &&
   $PY scripts/fetch_frames.py data/${l}_gemini_achernar --language $l --parallel 2 >> "$LOG/gate-$l.log" 2>&1 &&
-  rm -rf $out && VOCA_LANGUAGE=$l $PY -m voca.build --set data/${l}_gemini_achernar --output $out --workers 16 >> "$LOG/gate-$l.log" 2>&1 &&
+  rm -rf $out && PIZZA_LANGUAGE=$l $PY -m pizza.build --set data/${l}_gemini_achernar --output $out --workers 16 >> "$LOG/gate-$l.log" 2>&1 &&
   $PY -c "import sys; n = sum(1 for s in ('train', 'validation') for _ in open(f'$out/{s}.jsonl')); print('accepted', n); sys.exit(n < 150)" >> "$LOG/gate-$l.log"
   local ok=$?
   rm -rf $out

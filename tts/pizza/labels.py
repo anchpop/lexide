@@ -15,8 +15,8 @@ import torch
 from parselmouth.praat import call
 from scipy.ndimage import median_filter, minimum_filter1d
 from scipy.signal import resample_poly
-from voca.data import ALWAYS_VOICED_IDS, SONORANT_IDS, voiced_like, interpolate_pitch
-from voca.text import SONORANTS, SYMBOLS, VOWELS
+from pizza.data import ALWAYS_VOICED_IDS, SONORANT_IDS, voiced_like, interpolate_pitch
+from pizza.text import SONORANTS, SYMBOLS, VOWELS
 
 HOP = 256 / 24000
 LIMIT = np.log(2) * 2 / 12

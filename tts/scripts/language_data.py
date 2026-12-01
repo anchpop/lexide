@@ -6,15 +6,15 @@ after any failure and finished work is skipped.
     python scripts/language_data.py deu fra --stages select generate frames
 
 Per language (its pack dump at data/<language>_sentences.jsonl, from yap's
-generate-data output tts_sentences.jsonl; its inventory voca/inventories/<language>.json, from
-scripts/build_inventory.py), every stage run with VOCA_LANGUAGE=<language>:
+generate-data output tts_sentences.jsonl; its inventory pizza/inventories/<language>.json, from
+scripts/build_inventory.py), every stage run with PIZZA_LANGUAGE=<language>:
 
     select    data/scripts/<language>_<voice>.jsonl (scripts/select_sentences.py): Achernar 10 h,
               each other voice 30 min of its own sentences, plus quoted, shared and validation sentences;
               an existing script is extended with the roles it lacks, never rewritten
     generate  data/<language>_gemini_<voice>/ (scripts/generate.py, Gemini, about $0.80 per hour of audio)
     frames    the phonetizer's frame matrices (scripts/fetch_frames.py)
-    build     features/<language>_gemini_multi_v1/ (voca.build), all voices in one set
+    build     features/<language>_gemini_multi_v1/ (pizza.build), all voices in one set
     push      that set to HF (scripts/push_features.py), which refuses to overwrite one
 """
 import argparse, os, pathlib, subprocess, sys
@@ -50,7 +50,7 @@ def main():
 
         def run(*command):
             print("+", " ".join(command), flush=True)
-            subprocess.run([sys.executable, *command], check=True, env={**os.environ, "VOCA_LANGUAGE": language})
+            subprocess.run([sys.executable, *command], check=True, env={**os.environ, "PIZZA_LANGUAGE": language})
         for stage in (s for s in STAGES if s in args.stages):
             print(f"== {language} {stage}", flush=True)
             if stage == "select":
@@ -65,7 +65,7 @@ def main():
                     run("scripts/fetch_frames.py", str(clips(language, voice)), "--language", language, "--parallel", str(args.frames_parallel))
             elif stage == "build" and not (features / "annotations.json").exists():
                 if not (aligned / "annotations.json").exists():
-                    run("-m", "voca.build", "--set", *(str(clips(language, v)) for v in VOICES), "--output", str(aligned), "--workers", "22")
+                    run("-m", "pizza.build", "--set", *(str(clips(language, v)) for v in VOICES), "--output", str(aligned), "--workers", "22")
                 run("scripts/crepe_features.py", str(aligned), str(features))
             elif stage == "push" and not (features / "pushed").exists():
                 run("scripts/push_features.py", str(features))

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import torch
 
-from voca.model import Voca
+from pizza.model import Voca
 
 
 def test_spike_threshold_depends_on_phone_ownership():

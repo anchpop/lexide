@@ -1,6 +1,6 @@
 """Synthesize sentences from a pack dump or script (rows with ``grams``).
 
-    python -m voca.speak --checkpoint runs/x/inference.pt --script data/eng_script.jsonl --split validation --output out/x
+    python -m pizza.speak --checkpoint runs/x/inference.pt --script data/eng_script.jsonl --split validation --output out/x
 """
 
 import argparse
@@ -27,7 +27,7 @@ def load_model(path, device="cpu"):
     if state["frontend"]["fingerprint"] != frontend_fingerprint():
         raise ValueError(f"{path} was trained with another front end (language {state['frontend'].get('language')}, version "
                          f"{state['frontend'].get('version', 1)}; this process reads {frontend_identity()['language']}, version "
-                         f"{frontend_identity()['version']}): set VOCA_LANGUAGE to its language, or retrain it")
+                         f"{frontend_identity()['version']}): set PIZZA_LANGUAGE to its language, or retrain it")
     model = build_model(Config.from_dict(state["config"]))
     model.load_state_dict(state["model"], strict=True)
     return model.to(device).eval()

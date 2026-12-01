@@ -28,8 +28,8 @@ rewritten: rerunning keeps every role it has and adds the ones it lacks.
 """
 import argparse, hashlib, heapq, json, pathlib, random, sys, unicodedata
 
-from voca.build import FrameMatrixRecognizer
-from voca.text import bare_phones, sentence_type
+from pizza.build import FrameMatrixRecognizer
+from pizza.text import bare_phones, sentence_type
 
 # Letters a sentence may use, by the first word of their Unicode name; Latin otherwise.
 SCRIPTS = {"rus": {"CYRILLIC"}, "hin": {"DEVANAGARI"}, "tha": {"THAI"}, "kor": {"HANGUL"}, "zho-hans": {"CJK", "IDEOGRAPHIC"},
@@ -38,7 +38,7 @@ SPOKEN_MARKS = set(",.?!;:'’-—–…、，。？！：；।¿¡")   # punct
 # Quotation marks, by family: a sentence with marks of two families nests one quote in another.
 QUOTE_FAMILIES = ('"', "“”„", "«»", "‹›‚", "「」", "『』")
 QUOTES = set("".join(QUOTE_FAMILIES))
-TYPES = ("statement", "question", "exclamation")    # voca.text.sentence_type; an unpunctuated sentence competes as a statement
+TYPES = ("statement", "question", "exclamation")    # pizza.text.sentence_type; an unpunctuated sentence competes as a statement
 
 
 def plain(text, language):

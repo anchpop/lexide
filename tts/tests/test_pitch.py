@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from voca.train import delta_percentiles, prosody_terms, smoothed_spread
+from pizza.train import delta_percentiles, prosody_terms, smoothed_spread
 
 
 def test_percentiles_use_only_supported_adjacent_frames():
@@ -33,7 +33,7 @@ def test_spread_and_delta_on_spike_and_phrase_boundary():
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CREPE feature builds run on CUDA")
 def test_crepe_tone_and_silence():
     pytest.importorskip("torchcrepe")
-    from voca.crepe_pitch import track
+    from pizza.crepe_pitch import track
     t = torch.arange(24000, device="cuda") / 24000
     # A bright harmonic tone has sufficient A-weighted loudness to pass the silence gate.
     tone = 0.3 * torch.sin(2 * torch.pi * 217 * t).sign()
@@ -48,7 +48,7 @@ def test_crepe_tone_and_silence():
 def test_gpu_viterbi_matches_dense_reference():
     pytest.importorskip("torchcrepe")
     import triton
-    from voca.crepe_pitch import _decode
+    from pizza.crepe_pitch import _decode
     # Start and end in different registers; a one-frame competing peak is
     # reachable but loses on the total path score.
     scores = torch.rand(90, 83, generator=torch.Generator().manual_seed(1))
@@ -73,7 +73,7 @@ def test_gpu_viterbi_matches_dense_reference():
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CREPE feature builds run on CUDA")
 def test_crepe_tracks_rapid_salience_changes(monkeypatch):
     torchcrepe = pytest.importorskip("torchcrepe")
-    from voca.crepe_pitch import track
+    from pizza.crepe_pitch import track
 
     # A nine-bin step costs log(4) per transition. The two peaks differ by
     # only 0.90 on the sigmoid scale, but have a 19:1 likelihood ratio.

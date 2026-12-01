@@ -2,7 +2,7 @@
 Li et al. 2023, which Kokoro uses).
 
 No audio. Every sentence of a pack dump is tokenized exactly as TTS input is
-(voca.text.tokenize), and one transformer is trained on two jobs at once:
+(pizza.text.tokenize), and one transformer is trained on two jobs at once:
 
 * masked phonemes: whole words have their phones hidden (UNK stands in for a
   mask token, so the inventory does not change) and the encoder must restore them;
@@ -21,11 +21,11 @@ sentence is built: what intonation depends on. The heads are thrown away;
 ahead of the prosody predictor (through a projection if the widths differ).
 
 One per language, like the TTS model: run it with that language's
-inventory (``VOCA_LANGUAGE``, see voca.text).
+inventory (``PIZZA_LANGUAGE``, see pizza.text).
 
-    VOCA_LANGUAGE=jpn python -m voca.phonebert prepare data/jpn_sentences.jsonl features/jpn_phonebert_v1 \
+    PIZZA_LANGUAGE=jpn python -m pizza.phonebert prepare data/jpn_sentences.jsonl features/jpn_phonebert_v1 \
         --exclude data/scripts/jpn_*.jsonl
-    VOCA_LANGUAGE=jpn python -m voca.phonebert train features/jpn_phonebert_v1 runs/phonebert-jpn-v1
+    PIZZA_LANGUAGE=jpn python -m pizza.phonebert train features/jpn_phonebert_v1 runs/phonebert-jpn-v1
 """
 
 import argparse
@@ -92,7 +92,7 @@ def prepare(args):
             continue
         try:
             p = tokenize(row["grams"])
-        except KeyError:     # a phone outside the inventory (a foreign word): voca.build rejects such clips too
+        except KeyError:     # a phone outside the inventory (a foreign word): pizza.build rejects such clips too
             continue
         if 3 <= len(p) <= args.max_tokens:
             sentences.append(p)
@@ -130,7 +130,7 @@ class Corpus:
     def __init__(self, path):
         data = torch.load(path)
         if data["frontend"] != frontend_fingerprint():
-            raise ValueError(f"{path} was prepared by a different front end; re-run voca.phonebert prepare")
+            raise ValueError(f"{path} was prepared by a different front end; re-run pizza.phonebert prepare")
         self.lengths = data["lengths"]
         self.starts = torch.cumsum(self.lengths, 0) - self.lengths
         self.data = {name: data[name].long() for name in self.FIELDS}

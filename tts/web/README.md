@@ -33,7 +33,7 @@ All voices take `onProgress` at load time. At synthesis time they take `speaker`
 
 ## Build and test
 
-`pnpm build` needs `cargo` (with the `wasm32-unknown-unknown` target) and `wasm-pack` on `PATH`; it builds the engine into `dist/` and then compiles the TypeScript. `pnpm test:parity <scripts dir>` and `pnpm test:espeak <scripts dir>` check the Rust tokenizer and espeak mapping against voca/text.py and plain/stock_espeak.py (they need `cargo` too). `pnpm test:browser <yap.voca> [espeak.voca [built-in-voice.voca ...]]` runs the built package in Chromium (`CHROMIUM_PATH`). Supplying built-in voices also verifies that selecting each one loads only its own front end and bundle.
+`pnpm build` needs `cargo` (with the `wasm32-unknown-unknown` target) and `wasm-pack` on `PATH`; it builds the engine into `dist/` and then compiles the TypeScript. `pnpm test:parity <scripts dir>` and `pnpm test:espeak <scripts dir>` check the Rust tokenizer and espeak mapping against pizza/text.py and plain/stock_espeak.py (they need `cargo` too). `pnpm test:browser <yap.voca> [espeak.voca [built-in-voice.voca ...]]` runs the built package in Chromium (`CHROMIUM_PATH`). Supplying built-in voices also verifies that selecting each one loads only its own front end and bundle.
 
 ### Voices with built-in text front ends
 

@@ -1,4 +1,4 @@
-"""Write voca/inventories/<language>.json: every phone a language's whole pack dump uses.
+"""Write pizza/inventories/<language>.json: every phone a language's whole pack dump uses.
 
     python scripts/build_inventory.py data/jpn_sentences.jsonl
 
@@ -11,18 +11,18 @@ voiced whatever the pitch tracker says (the tracker misses creaky vowels; a
 model trained on that drops whole vowels): every vowel g2p does not write as
 devoiced (ring diacritic: Japanese ``ɯ̥ᵝ``). ``sonorants`` (nasals, liquids,
 glides) are voiced too, but training only forces their frames voiced where the
-audio is voiced-like (``voca.data``): they devoice more often than vowels do.
+audio is voiced-like (``pizza.data``): they devoice more often than vowels do.
 """
 import argparse, collections, json, pathlib, unicodedata
 
-from voca.text import bare_phones
+from pizza.text import bare_phones
 
 parser = argparse.ArgumentParser()
 parser.add_argument("dump", type=pathlib.Path)
-parser.add_argument("--output", type=pathlib.Path, help="default: voca/inventories/<language>.json")
+parser.add_argument("--output", type=pathlib.Path, help="default: pizza/inventories/<language>.json")
 args = parser.parse_args()
 language = args.dump.name.removesuffix("_sentences.jsonl")
-output = args.output or pathlib.Path(__file__).parents[1] / "voca" / "inventories" / f"{language}.json"
+output = args.output or pathlib.Path(__file__).parents[1] / "pizza" / "inventories" / f"{language}.json"
 
 VOWEL_LETTERS = set("aeiouyæɑɒɐəɘɛɜɞɪʊʌɔøœɤɯɨʉɵᵻɚɝɶʏ")
 VOICELESS_LETTERS = set("ptʈkqcfθsʃhxχçɕʂʔɸħɬ")

@@ -1,10 +1,10 @@
 """The deployed path, scored per word against the recording.
 
 Every validation interval, the weights that ship (the EMA) synthesize whole
-held-out sentences the way the app does (``voca.speak``: predicted durations,
+held-out sentences the way the app does (``pizza.speak``: predicted durations,
 pitch, voicing and energy, a drawn delivery, the stored voice style, speak's pause floors). That
 waveform and the recording are measured with the same tracker
-(``voca.prepare.waveform_prosody``: Praat pitch, despiked as the training
+(``pizza.prepare.waveform_prosody``: Praat pitch, despiked as the training
 labels are; RMS energy in training units), each at its own timing. Per word
 occurrence (a repeated word is two occurrences):
 
@@ -12,7 +12,7 @@ occurrence (a repeated word is two occurrences):
 * prominence: within the sentence, the z-scored sum of peak energy, peak
   pitch and longest vowel, an acoustic proxy for the word that carries the accent.
 
-Phrases end at punctuation (``voca.text.PHRASE_BREAKS``). Reported:
+Phrases end at punctuation (``pizza.text.PHRASE_BREAKS``). Reported:
 
     main_word_agreement      share of phrases (2+ words) whose most prominent word is the teacher's
     rank_correlation         mean within-phrase Spearman correlation of prominence (phrases of 3+ words)
@@ -47,7 +47,7 @@ alignment's).
     speech_curvature_ratio   in speech-level frames (-30 to -15 dBFS), the mean frame-normalized curvature by
                              sample index mod 4, largest over smallest (the generator's iSTFT hop is 4)
 
-    python -m voca.evaluate --checkpoint runs/x/inference.pt --validation features/eng_gemini_10h_v2/validation.jsonl
+    python -m pizza.evaluate --checkpoint runs/x/inference.pt --validation features/eng_gemini_10h_v2/validation.jsonl
 """
 
 import argparse
@@ -137,7 +137,7 @@ def clock_sensitivity(generator, generator_input, tokens, durations, voiced, con
 
 
 def occurrences(tokens, durations):
-    """Word occurrences (``voca.model.word_layout``) in token order: their phrase, frame span and longest vowel (frames)."""
+    """Word occurrences (``pizza.model.word_layout``) in token order: their phrase, frame span and longest vowel (frames)."""
     word = word_layout(tokens[None], torch.ones(1, len(tokens), dtype=torch.bool)).index[0].tolist()
     tokens = tokens.tolist()
     bounds = np.concatenate(([0], np.cumsum(durations)))

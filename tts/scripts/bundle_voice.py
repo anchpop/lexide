@@ -1,11 +1,11 @@
-"""Pack exported ONNX stages into one immutable browser asset. Run with VOCA_LANGUAGE and PYTHONPATH=."""
+"""Pack exported ONNX stages into one immutable browser asset. Run with PIZZA_LANGUAGE and PYTHONPATH=."""
 import argparse
 import hashlib
 import json
 import struct
 from pathlib import Path
 
-from voca.text import frontend_fingerprint, frontend_spec
+from pizza.text import frontend_fingerprint, frontend_spec
 
 
 def bundle(stages, destination):

@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from voca.config import Config
-from voca.data import BucketSampler, TemperedSampler, collate
-from voca.text import BOS, EOS, PHONES, SYMBOL_TO_ID, LEXICAL
-from voca.train import StyleTrainingSystem, GraphedSteps, adamw, balanced_indices
+from pizza.config import Config
+from pizza.data import BucketSampler, TemperedSampler, collate
+from pizza.text import BOS, EOS, PHONES, SYMBOL_TO_ID, LEXICAL
+from pizza.train import StyleTrainingSystem, GraphedSteps, adamw, balanced_indices
 
 
 
@@ -71,7 +71,7 @@ def small_config(speakers=("achernar", "kore")):
 
 
 def test_each_voice_keeps_its_own_style():
-    from voca.styletts import StyleVoca
+    from pizza.styletts import StyleVoca
     model = StyleVoca(small_config(("a", "b", "c")))
     model.observe_style(torch.ones(4, model.style.shape[1]), torch.tensor([0, 0, 2, 2]), momentum=0.5)
     assert torch.allclose(model.style[0], torch.full_like(model.style[0], 0.5)) and torch.allclose(model.style[2], model.style[0])
@@ -153,7 +153,7 @@ def test_graphs_survive_a_full_fft_plan_cache():
 def test_render_undoes_its_delay():
     """``delayed`` there and back is the identity away from the edges, so ``Generator.render`` at a delay
     differs from the undelayed render only by what the generator ties to its own grid."""
-    from voca.styletts import delayed
+    from pizza.styletts import delayed
     wave = torch.randn(2, 300)
     d = torch.tensor([7])
     assert torch.equal(delayed(delayed(wave, d), -d)[:, 7:-7], wave[:, 7:-7])
@@ -163,7 +163,7 @@ def test_render_undoes_its_delay():
 def test_deliveries_are_drawn():
     """A sentence's delivery: the same for the same take, another for another take (the projection reads it); the divergence
     from the prior is 0 for the prior itself, and what is drawn does not depend on the batch's padding."""
-    from voca.styletts import StyleVoca, reading_divergence, recorded_delivery
+    from pizza.styletts import StyleVoca, reading_divergence, recorded_delivery
     torch.manual_seed(0)
     c = small_config()
     model = StyleVoca(c).eval()
@@ -192,7 +192,7 @@ def test_deliveries_are_drawn():
 def test_one_forward_gives_both_sides_gradients():
     """``joint_backward`` on every utterance: the critics' weight gradients and the generator's gradient at the wave are those of
     the two separate losses, with the critics held as they were."""
-    from voca.losses import StyleCritics, relativistic_loss
+    from pizza.losses import StyleCritics, relativistic_loss
     torch.manual_seed(0)
     critics = StyleCritics(24000)
     real, fake = torch.randn(2, 8192) * 0.1, torch.randn(2, 8192) * 0.1
@@ -220,7 +220,7 @@ def test_one_forward_gives_both_sides_gradients():
 def test_the_decoder_knows_the_place_in_the_phone():
     """The frame place starts at zero (no change), then tells frames of one phone apart, and a training window's places are those
     of the whole utterance."""
-    from voca.styletts import StyleVoca
+    from pizza.styletts import StyleVoca
     torch.manual_seed(0)
     c = small_config()
     model = StyleVoca(c)
@@ -230,7 +230,7 @@ def test_the_decoder_knows_the_place_in_the_phone():
     index, _, _ = model.align(durations, mask)
     hidden = torch.randn(1, tokens.shape[1], c.channels)
     frames = torch.arange(index.shape[1])[None]
-    from voca.styletts import frames_of
+    from pizza.styletts import frames_of
     assert torch.equal(model.decoder_text(hidden, tokens, durations, index, frames), frames_of(hidden, index))
     with torch.no_grad():
         model.frame_place.weight.normal_()

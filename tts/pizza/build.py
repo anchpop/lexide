@@ -1,23 +1,23 @@
 """Training set from generated clip sets (one per voice): tokens, acoustic features, durations.
 
-    VOCA_LANGUAGE=deu python -m voca.build --set data/deu_gemini_achernar data/deu_gemini_kore ... \
+    PIZZA_LANGUAGE=deu python -m pizza.build --set data/deu_gemini_achernar data/deu_gemini_kore ... \
         --output features/deu_gemini_multi_v1 --workers 22
 
-The clips are in the run's language (``VOCA_LANGUAGE``); each clip's speaker is its
+The clips are in the run's language (``PIZZA_LANGUAGE``); each clip's speaker is its
 manifest row's ``voice``, lowercased, and its ID is ``<clip set>/<clip>``: a sentence
 several voices read is one row per voice.
 
 Per clip:
 1. Tokens and their features (stress, tone, accent, part of speech, rarity, boundary type) from the clip's pack
-   grams (``voca.text.tokenize``).
-2. Acoustic features (``voca.prepare.extract``): waveform, log-mel, pYIN pitch
+   grams (``pizza.text.tokenize``).
+2. Acoustic features (``pizza.prepare.extract``): waveform, log-mel, pYIN pitch
    and voicing, a Praat pitch track to check it against, energy, on the
    256-sample frame grid.
 3. Durations: CTC Viterbi forced alignment of the phone sequence against the
    lexide phonetizer's frame matrix (fetched by ``scripts/fetch_frames.py``),
-   turned into per-token frame counts by ``voca.align.assemble``.
+   turned into per-token frame counts by ``pizza.align.assemble``.
 
-Writes ``<output>/{train,validation}.jsonl`` (rows ``voca.data.AnnotatedDataset``
+Writes ``<output>/{train,validation}.jsonl`` (rows ``pizza.data.AnnotatedDataset``
 reads), ``rejected.jsonl``, ``annotations.json`` and ``features/<clip set>/<clip>.pt``.
 
 ``--reuse`` names earlier builds whose acoustic features (step 2, the slow one) a clip may take instead of
@@ -154,7 +154,7 @@ def main():
         for line in open(clips / "manifest.jsonl", encoding="utf-8"):
             row = json.loads(line)
             if row["language"] != LANGUAGE:
-                raise SystemExit(f"{clips} is {row['language']}, this build tokenizes {LANGUAGE} (set VOCA_LANGUAGE)")
+                raise SystemExit(f"{clips} is {row['language']}, this build tokenizes {LANGUAGE} (set PIZZA_LANGUAGE)")
             # A sentence every voice reads has one clip per voice: the clip set names the row.
             jobs.append(({**row, "id": f"{clips.name}/{row['id']}", "clip": row["id"]}, clips, args.output, c, roots))
     frontend = frontend_fingerprint()

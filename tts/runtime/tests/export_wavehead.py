@@ -6,8 +6,8 @@ import torch
 from torch import nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from voca.config import Config
-from voca.wavehax import Wavehax
+from pizza.config import Config
+from pizza.wavehax import Wavehax
 
 
 class Head(nn.Module):

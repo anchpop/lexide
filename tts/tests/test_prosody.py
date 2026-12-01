@@ -1,4 +1,4 @@
-"""Word-level prosody targets (voca.data.word_prosody) and phonebert's masking of yap's features.
+"""Word-level prosody targets (pizza.data.word_prosody) and phonebert's masking of yap's features.
 
     PYTHONPATH=. python -m pytest tests
 """
@@ -7,9 +7,9 @@ import numpy as np
 import pytest
 import torch
 
-from voca.data import SEMITONES, SHAPES, contour_shape, word_prosody
-from voca.phonebert import IGNORE, POS, RARITY, mask_words
-from voca.text import LEXICAL, POS_ID, SYMBOLS, rarity_bucket, tokenize
+from pizza.data import SEMITONES, SHAPES, contour_shape, word_prosody
+from pizza.phonebert import IGNORE, POS, RARITY, mask_words
+from pizza.text import LEXICAL, POS_ID, SYMBOLS, rarity_bucket, tokenize
 
 
 def test_contour_shapes():
@@ -64,7 +64,7 @@ def test_masking_hides_a_masked_words_gram_rarity():
 
 def test_forced_voicing_only_where_it_sounds_voiced():
     """Vowel and sonorant frames are forced voiced only where the audio is loud enough and low-band heavy."""
-    from voca.data import voiced_like
+    from pizza.data import voiced_like
     mel = torch.zeros(3, 80)
     mel[0, :25], mel[0, 55:] = 0.0, -6.0      # a vowel: energy in the low bands
     mel[1, :25], mel[1, 55:] = -6.0, 0.0      # frication: energy in the high bands

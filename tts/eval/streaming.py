@@ -3,7 +3,7 @@
 import argparse
 
 import torch
-from voca.speak import load_model
+from pizza.speak import load_model
 
 
 @torch.inference_mode()

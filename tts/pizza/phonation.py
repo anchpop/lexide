@@ -2,8 +2,8 @@ import hashlib
 import numpy as np
 import torch
 from torch.nn import functional as F
-from voca.losses import MelConvergenceLoss, magnitude
-from voca.data import AnnotatedDataset
+from pizza.losses import MelConvergenceLoss, magnitude
+from pizza.data import AnnotatedDataset
 
 
 class LabelledDataset(AnnotatedDataset):

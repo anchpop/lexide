@@ -10,7 +10,7 @@ from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WEB.parent))
-from voca import text
+from pizza import text
 
 CHECK = ["cargo", "run", "-q", "--release", "--manifest-path", WEB.parent / "runtime/Cargo.toml",
          "--example", "frontend_parity", "--"]
@@ -20,9 +20,9 @@ if not available:
     raise SystemExit(f"No *_achernar.jsonl scripts in {scripts}")
 for script in available:
     lang = script.name.removesuffix("_achernar.jsonl")
-    if not (WEB.parent / "voca/inventories" / f"{lang}.json").exists():
+    if not (WEB.parent / "pizza/inventories" / f"{lang}.json").exists():
         continue
-    os.environ["VOCA_LANGUAGE"] = lang
+    os.environ["PIZZA_LANGUAGE"] = lang
     importlib.reload(text)
     rows = [json.loads(line) for line in script.open()]
     training = [row for row in rows if row.get("split") == "train"]

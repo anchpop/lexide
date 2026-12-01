@@ -1,11 +1,11 @@
 """A phonemes-only model from a hinted one, by distilling its text side (Andre's design, Nov 25 2026).
 
 The hinted model reads yap's phonemes plus what only yap knows (part of speech, gram rarity, gram boundaries:
-``voca.text.HINTS``). Everything after its two text encoders (``Voca.encode`` and the phoneme encoder ``bert``)
+``pizza.text.HINTS``). Everything after its two text encoders (``Voca.encode`` and the phoneme encoder ``bert``)
 sees only their outputs. The student uses the same encoders without hints, trained on text alone to give, from stock espeak's phonemes of a sentence,
 the outputs the teacher gives from yap's phonemes and hints. The rest of the model is the teacher's, unchanged.
 
-    python -m voca.distill --teacher runs/eng-style-voices-v10/inference.pt \
+    python -m pizza.distill --teacher runs/eng-style-voices-v10/inference.pt \
         --pairs data/distill/yap.jsonl data/distill/plain.jsonl --output runs/eng-style-voices-v10-distilled
 
 ``--pairs``: two files of the same sentences in the same order, rows {"text", "grams"}: yap's (the teacher's
@@ -108,7 +108,7 @@ def main():
     check_format(state, args.teacher)
     config = Config.from_dict(state["config"])
     if state["frontend"]["fingerprint"] != frontend_fingerprint():
-        parser.error("set VOCA_LANGUAGE to the teacher checkpoint language")
+        parser.error("set PIZZA_LANGUAGE to the teacher checkpoint language")
     teacher = build_model(config)
     teacher.load_state_dict(state["model"])
     student = build_model(dataclasses.replace(config, hints=False, front_layers=args.front_layers))

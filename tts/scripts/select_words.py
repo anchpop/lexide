@@ -11,8 +11,8 @@ sentence). ``--holdout`` texts are validation.
 import argparse, collections, hashlib, json, pathlib, random, re, sys
 
 from select_sentences import plain
-from voca.build import FrameMatrixRecognizer
-from voca.text import bare_phones
+from pizza.build import FrameMatrixRecognizer
+from pizza.text import bare_phones
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("dump", type=pathlib.Path)
