@@ -10,7 +10,7 @@ Run the Python commands from this directory with `PYTHONPATH=.` and `PIZZA_LANGU
 2. Run `pizza.labels` with the feature directory and the DeepFry checkout containing the epoch-220 classifier. It measures pitch and cycle jitter on every clip. It fills short voicing gaps and marks frames modal, Praat-recovered, creaky or unknown. Frames no tracker confirms stay unvoiced or unknown and are never forced voiced. It writes label sidecars and manifests next to them, and the acoustic tensors stay in the feature directory.
 3. Pretrain the text encoder with `pizza.encoder` on the language's sentence dump. Texts in the speech validation manifest are held out.
 4. Train the reading flow, durations and frame melody with `pizza.train` from the pretrained encoder. A scaffold decoder joins for the second phase so that its reconstruction loss also shapes the text encoder's states.
-5. Train the decoder from scratch with `pizza.train_renderer` on the frozen text side and prosody. It trains on short spans of corrupted label controls, using reconstruction alone for the first 41M recorded frames. StyleTTS 2's critics then fade in, and the run ends at 84M frames. To resume, repeat the invocation with the same output directory and inputs.
+5. Train the decoder from scratch with `pizza.train_renderer` on the frozen text side and prosody. It trains on short spans of corrupted label controls, using reconstruction alone for the first 4,000 updates at a high learning rate. StyleTTS 2's critics then fade in over 1,000 updates, and the run ends after 8,000 adversarial updates, about 50 minutes on an A100. To resume, repeat the invocation with the same output directory and inputs.
 
 ```sh
 export PYTHONPATH=. PIZZA_LANGUAGE=eng
