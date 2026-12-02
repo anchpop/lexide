@@ -18,3 +18,12 @@ def test_bridged_obstruent_singleton_stays_voiced(tmp_path, monkeypatch):
     with np.load(tmp_path / "clip.npz") as sidecar:
         assert sidecar["bridge"][3]
         assert sidecar["voice"][3] == 1
+
+
+def test_voiced_like_needs_level_and_a_low_band_tilt():
+    """Frames where the audio could be voicing: loud enough and low-band heavy."""
+    mel = torch.zeros(3, 80)
+    mel[0, :25], mel[0, 55:] = 0.0, -6.0      # a vowel: energy in the low bands
+    mel[1, :25], mel[1, 55:] = -6.0, 0.0      # frication: energy in the high bands
+    mel[2, :25], mel[2, 55:] = 0.0, -6.0      # spectrally vowel-like but silent (a closure)
+    assert labels.voiced_like(torch.tensor([0.5, 0.5, -1.5]), mel).tolist() == [True, False, False]

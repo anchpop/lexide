@@ -2,7 +2,7 @@ from dataclasses import asdict, dataclass, field
 import hashlib
 import json
 
-CHECKPOINT_FORMAT = 14
+CHECKPOINT_FORMAT = 15
 
 
 def check_format(state, what):
@@ -27,36 +27,16 @@ class Config:
     feature_version: int = 4
     f0_max: float = 1000.0
     speakers: tuple[str, ...] = ("achernar",)
-    hints: bool = True      # reads what only yap knows of the text (``pizza.text.HINTS``), not just phonemes and punctuation
-    front_layers: int = 0   # layers in front of both text encoders (``model.Front``): the phonemes-only model's, distilled from a hinted one (pizza.distill)
     # Size of pizza.text.SYMBOLS, which comes from the inventory file.
     vocab_size: int = field(default_factory=lambda: len(__import__("pizza.text", fromlist=["SYMBOLS"]).SYMBOLS))
-    # Text encoder and frame-level transformer.
-    channels: int = 192
-    heads: int = 4
-    feedforward: int = 640
-    kernel: int = 7
-    encoder_layers: int = 4
-    dropout: float = 0.1
-    style_dim: int = 128                  # each of the acoustic and the prosodic half
-    style_prosody_channels: int = 192
-    style_prosody_layers: int = 3
-    style_max_duration: int = 64          # frames; duration = sum of this many sigmoids
+    channels: int = 192                   # text encoder output: what the predictor and the decoder read per phone
+    dropout: float = 0.1                  # in the melody's style blocks, training only
+    style_dim: int = 128                  # each voice's style; the predictor reads its first 16 channels
+    style_prosody_channels: int = 192     # the melody's LSTM and style blocks
     decoder_channels: int = 256
     generator_channels: int = 144
-    style_encoder_channels: int = 64      # training-only style encoders
-    style_encoder_max: int = 512
-    crop_frames: int = 256                # training window for the decoder (StyleTTS 2 trains on crops)
-    # A pretrained phoneme encoder (pizza.phonebert) feeding the prosody predictor;
-    # 0 layers: none. pizza.train --phoneme-encoder fills these from its checkpoint.
-    phoneme_encoder_layers: int = 0
-    phoneme_encoder_width: int = 256
-    phoneme_encoder_heads: int = 4
-    phoneme_encoder_feedforward: int = 1024
     max_tokens: int = 512
     max_frames: int = 3000
-    mel_mean: float = -5.0
-    mel_scale: float = 5.0
     energy_mean: float = -4.0
     energy_scale: float = 2.0
     pitch_reference_hz: float = 200.0
@@ -65,14 +45,12 @@ class Config:
         from .text import SYMBOLS
         if self.vocab_size != len(SYMBOLS):
             raise ValueError(f"vocab_size must equal the phoneme inventory size {len(SYMBOLS)}")
-        if self.channels % self.heads or (self.channels // self.heads) % 2:
-            raise ValueError("channels must be divisible by heads with an even head width")
         if not self.speakers or len(set(self.speakers)) != len(self.speakers):
             raise ValueError("speaker names must be unique and nonempty")
-        if min(self.mel_scale, self.energy_scale, self.kernel) <= 0:
-            raise ValueError("normalization scales and kernel must be positive")
-        if self.hop != 256 or self.kernel % 2 == 0 or self.encoder_layers < 1:
-            raise ValueError("expected a 256-sample hop, odd kernel and positive encoder depth")
+        if self.energy_scale <= 0:
+            raise ValueError("the energy scale must be positive")
+        if self.hop != 256:
+            raise ValueError("expected a 256-sample hop")
 
     def to_dict(self):
         return asdict(self)

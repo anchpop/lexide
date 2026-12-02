@@ -1,35 +1,34 @@
 # On-device speech
 
-Lexide trains one speech model per language. The text encoder reads phones and lexical features from yap grams. The prosody predictor draws a delivery, predicts word prominence and duration, then predicts pitch, voicing and energy on a 256-sample grid. The decoder renders mono 24 kHz audio with a style-conditioned convolutional trunk and a complex STFT head. The head processes the bottom 65 bins individually and the upper 192 bins in groups of four. The source supports cycle jitter and streaming state. Predicted readings use zero cycle jitter.
+Lexide trains one speech model per language. The text encoder reads phones, lexical features and each word's spelling from yap grams. A flow draws the sentence's reading: the mean phone length and pitch of four overlapping regions, seeded by the take. From the reading, the voice and each word's prominence, a convolutional head predicts phone durations and pauses. A style-conditioned LSTM then predicts pitch, voicing, energy and cycle jitter on a 256-sample grid. The decoder renders mono 24 kHz audio with a style-conditioned convolutional trunk and a complex STFT head. The head processes the bottom 65 bins individually and the upper 192 bins in groups of four. Its oscillator draws every glottal cycle's period independently (`pizza/cycles.c`, compiled with `cc` on first use) and streams with carried state.
 
 ## Training
 
 Run the Python commands from this directory with `PYTHONPATH=.` and `PIZZA_LANGUAGE` set to the inventory language. The following paths illustrate an English run.
 
-1. Generate clip scripts, record each speaker, fetch phonetizer frame matrices and align the clips. `scripts/language_data.py` orchestrates these stages. Its build stage uses pYIN voicing for the original alignment, then writes the training features with fixed-decoder CREPE pitch. Each feature set includes train and validation manifests and an acoustic fingerprint.
-2. Pretrain a phoneme encoder with `pizza.phonebert`. Train durations, word prosody, delivery and the initial decoder using `pizza.train` and the aligned CREPE feature set.
-3. Run `pizza.labels` with the feature directory and the DeepFry checkout containing the epoch-220 classifier. It measures phonation and cycle jitter, fills short voicing gaps, and writes decoder labels and matching manifests. The acoustic tensors stay in the original feature directory.
-4. Run `pizza.train_renderer` from the inference checkpoint. This stage freezes text and prosody, corrupts short spans of decoder controls, and trains the decoder with phonation-weighted mel, speech-model, adversarial, grid consistency, harmonic, modulation and level losses. To resume, repeat the invocation with the same output directory and inputs.
+1. Generate clip scripts, record each speaker, fetch phonetizer frame matrices and align the clips. `scripts/language_data.py` orchestrates these stages. Its build stage uses pYIN voicing for the original alignment, then writes the training features with fixed-decoder CREPE pitch. Each manifest row carries the clip's tokens, lexical features, word spellings and durations.
+2. Run `pizza.labels` with the feature directory and the DeepFry checkout containing the epoch-220 classifier. It measures pitch and cycle jitter on every clip. It fills short voicing gaps and marks frames modal, Praat-recovered, creaky or unknown. Frames no tracker confirms stay unvoiced or unknown and are never forced voiced. It writes label sidecars and manifests next to them, and the acoustic tensors stay in the feature directory.
+3. Pretrain the text encoder with `pizza.encoder` on the language's sentence dump. Texts in the speech validation manifest are held out.
+4. Train the reading flow, durations and frame melody with `pizza.train` from the pretrained encoder. A scaffold decoder joins for the second phase so that its reconstruction loss also shapes the text encoder's states.
+5. Train the decoder from scratch with `pizza.train_renderer` on the frozen text side and prosody. It trains on short spans of corrupted label controls, using reconstruction alone for the first 41M recorded frames. StyleTTS 2's critics then fade in, and the run ends at 84M frames. To resume, repeat the invocation with the same output directory and inputs.
 
 ```sh
 export PYTHONPATH=. PIZZA_LANGUAGE=eng
-features=features/eng_gemini_multi_v1_crepe
-python -m pizza.train --train "$features/train.jsonl" --validation "$features/validation.jsonl" \
-  --phoneme-encoder runs/phonebert/encoder.pt --output runs/voices
-python -m pizza.labels "$features" /path/to/DeepFry features/eng_phonation
-python -m pizza.train_renderer --base runs/voices/inference.pt --labels features/eng_phonation \
+python -m pizza.labels features/eng_multi /path/to/DeepFry features/eng_labels
+python -m pizza.encoder prepare data/eng_sentences.jsonl --validation features/eng_labels/validation.jsonl --output features/eng_text.pkl
+python -m pizza.encoder train features/eng_text.pkl runs/encoder
+python -m pizza.train --train features/eng_labels/train.jsonl --encoder runs/encoder/encoder.pt \
+  --sample-script data/decoder_v12_validation.jsonl --output runs/text
+python -m pizza.train_renderer --base runs/text/inference.pt --labels features/eng_labels/train.jsonl \
   --sample-script data/decoder_v12_validation.jsonl --output runs/renderer
 ```
 
 ## Synthesis and deployment
 
-`pizza.speak` renders script rows containing grams. For a listening panel with pretokenized inputs, use `eval/panel.py CHECKPOINT ITEMS INPUTS OUTPUT`. Check the streaming source with `eval/streaming.py CHECKPOINT`.
+`pizza.speak` renders script rows containing grams. A row's `speaker`, `take` and `pitch_range` override the command-line options, so a listening panel is a script with those fields.
 
 ```sh
 python -m pizza.speak --checkpoint runs/renderer/inference.pt --script data/decoder_v12_validation.jsonl --output out
-python scripts/export_onnx.py runs/renderer/inference.pt out/voice --weights compact
 ```
 
-Compact export writes the encode, predict, melody and render graphs and a content-addressed `.voca` bundle. The Rust runtime also reads published five-stage bundles with their original ending behavior. The web package uses the same runtime through WebAssembly. After building it, `node eval/bench.mjs BUNDLE REQUESTS` times synthesis on requests containing grams and options.
-
-Public voices can use `pizza.distill` to learn the phonemes-only frontend. The language-specific frontend code and licensing notices are in [frontends](frontends/README.md), the espeak adapter is in [web-espeak](web-espeak/README.md), and the browser API and parity commands are in [web](web/README.md).
+The Rust runtime and the web package play the published `.voca` bundles, which were exported from the previous StyleTTS-based model. There is no exporter for the current model yet. After building the web package, `node eval/bench.mjs BUNDLE REQUESTS` times synthesis on requests containing grams and options. The language-specific frontend code and licensing notices are in [frontends](frontends/README.md), the espeak adapter is in [web-espeak](web-espeak/README.md), and the browser API and parity commands are in [web](web/README.md).

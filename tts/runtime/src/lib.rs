@@ -1,7 +1,8 @@
 //! The lexide-speech engine: tokenizer, espeak mapping, a small ONNX interpreter for the exported StyleVoca
 //! stages, the stage chain and playback trimming. Load a voice from its `.voca` bytes, then `speak`.
 //!
-//! The interpreter is generic over the graphs (export_onnx.py stays the source of truth); an operator the
+//! It plays the published pre-v18 voices. Their exporter (`scripts/export_onnx.py`, `bundle_voice.py`) was removed with
+//! that model at the v18 consolidation; see commit 869186f1. The interpreter is generic over the graphs; an operator the
 //! kernels don't cover is a load-time error naming it.
 
 mod espeak;

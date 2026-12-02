@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import hashlib
 import os
 import sys
 from collections import Counter
@@ -15,8 +14,7 @@ import torch
 from parselmouth.praat import call
 from scipy.ndimage import median_filter, minimum_filter1d
 from scipy.signal import resample_poly
-from pizza.data import ALWAYS_VOICED_IDS, SONORANT_IDS, voiced_like, interpolate_pitch
-from pizza.text import SONORANTS, SYMBOLS, VOWELS
+from pizza.text import ALWAYS_VOICED, SONORANTS, SYMBOL_TO_ID, SYMBOLS, VOWELS
 
 HOP = 256 / 24000
 LIMIT = np.log(2) * 2 / 12
@@ -42,6 +40,30 @@ OBSTRUENTS = {
     "x",
     "ɬ",
 }
+
+
+VOICED_IDS = sorted({SYMBOL_TO_ID[v] for v in ALWAYS_VOICED + SONORANTS})
+
+
+def voiced_like(energy, mel):
+    """Frames whose audio could be voicing [T]: louder than ``energy`` -0.3 (normalized; about
+    -40 dBFS) and with the low mel bands 2 above the high ones (log units). Vowel and
+    sonorant frames pass 94%, voiceless frication 26% (its median tilt is -1.4 against
+    vowels' +6), stop closures fail on energy."""
+    return (energy > -0.3) & (mel[:, :25].mean(-1) > mel[:, 55:].mean(-1) + 2.0)
+
+
+def interpolate_pitch(pitch, trusted, default=0.0):
+    index = trusted.nonzero().squeeze(1)
+    if index.numel() == 0:
+        return torch.full_like(pitch, default)
+    position = torch.arange(pitch.numel())
+    right = torch.searchsorted(index, position).clamp(max=index.numel() - 1)
+    left = (torch.searchsorted(index, position, right=True) - 1).clamp(min=0)
+    a, b = index[left], index[right]
+    span = (b - a).clamp(min=1).float()
+    weight = ((position - a).float() / span).clamp(0, 1)
+    return pitch[a] * (1 - weight) + pitch[b] * weight
 
 
 def spans(mask):
@@ -92,7 +114,7 @@ def classify(row, rec, probs, hz, strength, cross):
     raw = rec["prosody"].float()
     tracked = rec["periodicity"].numpy() >= 0.30
     gate = voiced_like((raw[:, 2] + 4) / 2, rec["mel"]).numpy()
-    gate &= np.repeat(np.isin(row["tokens"], list(ALWAYS_VOICED_IDS | SONORANT_IDS)), row["durations"])
+    gate &= np.repeat(np.isin(row["tokens"], VOICED_IDS), row["durations"])
     t = np.arange(len(hz)) * HOP
     idx = np.clip(np.rint(t / 0.005).astype(int), 0, len(probs) - 1)
     joint = probs[:, :2].min(axis=1)
@@ -278,15 +300,6 @@ def main():
         raise ValueError("incomplete feature set")
     for split in ("validation", "train"):
         rows = [json.loads(s) for s in (args.features / f"{split}.jsonl").read_text().split("\n") if s]
-        if split == "train":
-            rows = sorted(rows, key=lambda r: hashlib.sha256(r["id"].encode()).digest())
-            counts = Counter()
-            chosen = []
-            for r in rows:
-                if counts[r["speaker"]] < 1536:
-                    chosen.append(r)
-                    counts[r["speaker"]] += 1
-            rows = chosen
         counts = Counter()
         peak = 0.0
         with ThreadPoolExecutor(4) as pool, torch.inference_mode():

@@ -192,7 +192,7 @@ def test_japanese_accent(other_languages):
     assert "," in other_languages["jpn"]["rows"][2]["tokens"]["symbols"]
 
 
-def test_japanese_devoiced_vowels_are_not_forced_voiced(other_languages):
+def test_japanese_devoiced_vowels_are_not_always_voiced(other_languages):
     inventory = other_languages["jpn"]
     assert "ɯ̥ᵝ" in inventory["vowels"] and "ɯ̥ᵝ" not in inventory["always_voiced"] and "ɯᵝ" in inventory["always_voiced"]
 
@@ -244,19 +244,12 @@ def test_boundary_type_tells_chunks_apart():
 
 
 def test_words_are_runs_of_phones():
-    """``pizza.model.word_layout`` finds tokenize's word occurrences from the tokens alone, and phrases end at punctuation."""
+    """``pizza.model.word_owner`` finds tokenize's word occurrences from the tokens alone."""
     import torch
-    from pizza.model import word_layout
+    from pizza.model import word_owner
     for line in open(ROOT / "data/eng_script.jsonl", encoding="utf-8"):
         p = tokenize(json.loads(line)["grams"])
-        assert word_layout(torch.tensor([p.ids]), torch.ones(1, len(p), dtype=torch.bool)).index[0].tolist() == list(p.word)
-    p = english((["yes"], "j ɛ s"), ([","], ""), (["I", "do"], "aɪ # d uː"), (["?"], ""))
-    words = word_layout(torch.tensor([p.ids]), torch.ones(1, len(p), dtype=torch.bool))
-    assert words.mask[0].tolist()[:4] == [True, True, True, False]
-    assert words.phrase[0, :3].tolist() == [0, 1, 1] and words.final[0, :3].tolist() == [True, False, True]
-    assert words.same[0, 1, 2] and not words.same[0, 0, 1]
-    z = words.standardize(torch.tensor([[5.0, 1.0, 3.0] + [0.0] * (len(p) - 3)]))[0, :3]
-    assert z.tolist() == pytest.approx([0.0, -1.0, 1.0], abs=1e-3)
+        assert word_owner(torch.tensor([p.ids]))[0].tolist() == list(p.word)
 
 
 PUNCTUATION_OR_SPECIAL = set(SPECIALS) | set(PUNCTUATION)

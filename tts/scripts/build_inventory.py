@@ -6,12 +6,9 @@ The dump is named ``<language>_sentences.jsonl`` (yap's language code). Append-o
 against an existing inventory: known phones keep their positions (checkpoints
 depend on them), new ones are added at the end, most frequent first.
 
-``always_voiced`` lists the phones whose frames training and synthesis mark
-voiced whatever the pitch tracker says (the tracker misses creaky vowels; a
-model trained on that drops whole vowels): every vowel g2p does not write as
-devoiced (ring diacritic: Japanese ``ɯ̥ᵝ``). ``sonorants`` (nasals, liquids,
-glides) are voiced too, but training only forces their frames voiced where the
-audio is voiced-like (``pizza.data``): they devoice more often than vowels do.
+``always_voiced`` lists every vowel g2p does not write as devoiced (ring diacritic: Japanese ``ɯ̥ᵝ``),
+``sonorants`` the nasals, liquids and glides. ``pizza.labels`` marks frames of either creaky or unknown, rather
+than unvoiced, where no pitch tracker confirms them but the audio sounds voiced.
 """
 import argparse, collections, json, pathlib, unicodedata
 

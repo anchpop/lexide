@@ -86,9 +86,9 @@ if not INVENTORY_PATH.exists():
 _inventory = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
 PHONES = tuple(_inventory["phones"])
 VOWELS = tuple(_inventory["vowels"])
-# Phones whose frames are voiced by definition (the language's choice; see build_inventory).
+# Vowels g2p does not write devoiced (the language's choice; see scripts/build_inventory.py).
 ALWAYS_VOICED = tuple(_inventory["always_voiced"])
-SONORANTS = tuple(_inventory["sonorants"])    # voiced too, but forced voiced only where the audio is (pizza.data)
+SONORANTS = tuple(_inventory["sonorants"])    # with ALWAYS_VOICED: may be creaky or unknown in pizza.labels
 SYMBOLS = SPECIALS + PUNCTUATION + PHONES
 SYMBOL_TO_ID = {symbol: index for index, symbol in enumerate(SYMBOLS)}
 PHONE_SET = frozenset(PHONES)

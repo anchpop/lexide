@@ -17,8 +17,8 @@ Per clip:
    lexide phonetizer's frame matrix (fetched by ``scripts/fetch_frames.py``),
    turned into per-token frame counts by ``pizza.align.assemble``.
 
-Writes ``<output>/{train,validation}.jsonl`` (rows ``pizza.data.AnnotatedDataset``
-reads), ``rejected.jsonl``, ``annotations.json`` and ``features/<clip set>/<clip>.pt``.
+Writes ``<output>/{train,validation}.jsonl`` (rows ``pizza.data.Dataset``
+reads, through ``pizza.labels``), ``rejected.jsonl``, ``annotations.json`` and ``features/<clip set>/<clip>.pt``.
 
 ``--reuse`` names earlier builds whose acoustic features (step 2, the slow one) a clip may take instead of
 recomputing them: the same clip set and clip, built with the same acoustic settings. Relabelling (new grams,
@@ -129,7 +129,7 @@ def build_one(job):
     torch.save(features, output / path)
     return {"id": row["id"], "split": row["split"], "path": str(path), "text": row["text"],
             "text_hash": hashlib.sha256(row["text"].strip().encode()).hexdigest(), "speaker": row["voice"].lower(),
-            "role": row.get("role"), "tokens": list(phonemized.ids), "lexical": phonemized.lexical(),
+            "role": row.get("role"), "tokens": list(phonemized.ids), "lexical": phonemized.lexical(), "words": list(phonemized.words),
             "durations": durations, "frames": int(features["mel"].shape[0]), "qc": qc}
 
 

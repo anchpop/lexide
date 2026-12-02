@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from pizza.train import delta_percentiles, prosody_terms, smoothed_spread
+from pizza.train import delta_percentiles, pitch_shape, smoothed_spread
 
 
 def test_percentiles_use_only_supported_adjacent_frames():
@@ -12,22 +12,20 @@ def test_percentiles_use_only_supported_adjacent_frames():
     torch.testing.assert_close(delta_percentiles(pitch, ~torch.ones_like(pairs)), torch.zeros(5))
 
 
-def test_spread_and_delta_on_spike_and_phrase_boundary():
-    label = torch.zeros(1, 101, 3)
-    label[..., 1] = 1
-    pitch = label.clone()
-    pitch[0, 45, 0] = 1
-    pitch.requires_grad_()
-    trusted = torch.ones(1, 101)
-    phrase = torch.zeros_like(trusted)
-    terms, _ = prosody_terms(pitch, label, trusted, trusted, phrase)
-    assert terms["pitch_delta"] > terms["pitch_spread"] > 0
-    assert smoothed_spread(pitch[..., 0], trusted) < pitch[..., 0].std()
-    sum(terms.values()).backward()
-    assert pitch.grad.isfinite().all()
-    phrase[:, 45] = 1
-    terms, _ = prosody_terms(pitch, label, trusted, trusted, phrase)
-    assert terms["pitch_delta"] == 0
+def test_pitch_shape_sees_a_spike_and_only_voiced_frames():
+    target = torch.zeros(1, 101)
+    predicted = target.clone()
+    predicted[0, 45] = 1
+    predicted.requires_grad_()
+    voiced = torch.ones(1, 101, dtype=torch.bool)
+    assert pitch_shape(target, target, voiced) == 0
+    loss = pitch_shape(predicted, target, voiced)
+    assert loss > 0
+    loss.backward()
+    assert predicted.grad.isfinite().all() and predicted.grad[0, 45] != 0
+    assert smoothed_spread(predicted.detach(), voiced.float()) < predicted.detach().std()
+    voiced[:, 40:50] = False
+    assert pitch_shape(predicted.detach(), target, voiced) == 0
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CREPE feature builds run on CUDA")

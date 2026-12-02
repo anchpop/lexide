@@ -26,7 +26,7 @@ struct Manifest {
     graphs: std::collections::BTreeMap<String, usize>,
 }
 
-/// bundle_voice.py writes the graphs in this order.
+/// The order the (removed, pre-v18) bundle_voice.py wrote the graphs in.
 pub const STAGES: [&str; 5] = ["encode", "predict", "melody", "blend", "render"];
 
 enum TextSource {

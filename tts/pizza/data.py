@@ -1,160 +1,52 @@
-"""Training data: acoustic feature files joined with the annotation layer.
+"""Training data: the annotation manifest, acoustic feature files and phonation labels, joined.
 
-Tokens, their features (``pizza.text.LEXICAL``), word occurrences and durations
-come ONLY from an annotation manifest written by ``pizza.build``. Word-level
-prosody targets (``word_prosody``) are measured from the recording when an
-item is first loaded.
+Tokens, their features (``pizza.text.LEXICAL``), word spellings and durations come from an annotation manifest
+written by ``pizza.build``; pitch, voicing, frame states and cycle jitter from the ``pizza.labels`` sidecars next to
+it; the waveform and energy from the feature files the labels' ``annotations.json`` points to.
 """
 
 import bisect
 import collections
 import hashlib
 import json
-import math
 from pathlib import Path
 import numpy as np
 import torch
 
-from .model import word_layout
-from .text import ALWAYS_VOICED, HINTS, LANGUAGE, LEXICAL, PHONE_IDS, SONORANTS, SYMBOL_TO_ID, VOWELS, frontend_fingerprint
-
-ALWAYS_VOICED_IDS = frozenset(SYMBOL_TO_ID[v] for v in ALWAYS_VOICED)
-SONORANT_IDS = frozenset(SYMBOL_TO_ID[v] for v in SONORANTS)
-VOWEL_IDS = frozenset(SYMBOL_TO_ID[v] for v in VOWELS)
-SEMITONES = 12 / math.log(2)
-# Contour shapes of a word's trusted pitch, from the medians of its first, middle
-# and last third: a middle this far above both ends is a rise-fall, below both a
-# fall-rise; otherwise the ends decide.
-SHAPES = ("level", "rise", "fall", "rise-fall", "fall-rise")
-SHAPE_SEMITONES = 1.0
-# Word-level prosody targets (``word_prosody``), the columns of item["word_prosody"].
-WORD_TARGETS = ("prominence", "shape", "excursion", "final")
-# Frames where the second tracker (pizza.prepare.praat_pitch) is voiced too but
-# this far from pYIN: one of them made an error, usually an octave. Measured on
-# the 10 h Gemini set, 99% of such frames agree within 1.2 semitones and the
-# rest mostly differ by an octave, so the threshold barely matters.
-DISPUTED_SEMITONES = 2.0
+from .encoder import word_bytes
+from .model import REGIONS, word_owner
+from .text import LANGUAGE, LEXICAL, PHONE_IDS, frontend_fingerprint
 
 
-def despiked(pitch, voiced, window=5, tolerance=0.45):
-    """The voiced frames whose log pitch is within ``tolerance`` (about 0.65
-    octave) of the median of the ``window`` voiced values around it; the others
-    are tracker errors (octave jumps)."""
-    trusted = voiced.clone()
-    if int(voiced.sum()) >= 3:
-        values = pitch[voiced]
-        padded = torch.nn.functional.pad(values[None, None], (window // 2, window // 2), mode="replicate")[0, 0]
-        median = padded.unfold(0, window, 1).median(dim=1).values
-        trusted[voiced.nonzero().squeeze(1)[(values - median).abs() > tolerance]] = False
-    return trusted
+def reading(owner, durations, pitch, voice):
+    """A recording's reading [2 * REGIONS] (``pizza.model``): per region the mean log(1 + phone length) and the mean
+    log pitch over confidently voiced frames. A region without voiced frames takes its neighbours' pitch."""
+    valid = owner >= 0
+    rank = (np.cumsum(valid) - 1).clip(0) / max(1, valid.sum() - 1)
+    weights = (1 - abs(rank[:, None] * (REGIONS - 1) - np.arange(REGIONS))).clip(0) * valid[:, None]
+    frames = np.repeat(weights, durations, axis=0)
+
+    def average(w, values):
+        sums = w.sum(0)
+        y = w.T @ values / sums.clip(1e-5)
+        good = np.flatnonzero(sums)
+        return np.interp(np.arange(REGIONS), good, y[good]) if len(good) else y
+    return np.stack((average(weights, np.log1p(durations.astype(float))),
+                     average(frames * (voice[:, None] > 0.7), pitch)), axis=1).flatten().astype(np.float32)
 
 
-def interpolate_pitch(pitch, trusted, default=0.0):
-    index = trusted.nonzero().squeeze(1)
-    if index.numel() == 0:
-        return torch.full_like(pitch, default)
-    position = torch.arange(pitch.numel())
-    right = torch.searchsorted(index, position).clamp(max=index.numel() - 1)
-    left = (torch.searchsorted(index, position, right=True) - 1).clamp(min=0)
-    a, b = index[left], index[right]
-    span = (b - a).clamp(min=1).float()
-    weight = ((position - a).float() / span).clamp(0, 1)
-    curve = pitch[a] * (1 - weight) + pitch[b] * weight
-    return curve
-
-
-def voiced_like(energy, mel):
-    """Frames whose audio could be voicing [T]: louder than ``energy`` -0.3 (normalized; about
-    -40 dBFS) and with the low mel bands 2 above the high ones (log units). Vowel and
-    sonorant frames pass 94%, voiceless frication 26% (its median tilt is -1.4 against
-    vowels' +6), stop closures fail on energy."""
-    return (energy > -0.3) & (mel[:, :25].mean(-1) > mel[:, 55:].mean(-1) + 2.0)
-
-
-def duration_reference(rows, vocabulary):
-    """[vocabulary, stress levels]: the mean log frames of each phone at each
-    stress level over the manifest ``rows`` (the overall mean where unseen)."""
-    total, count = np.zeros((vocabulary, LEXICAL["stress"])), np.zeros((vocabulary, LEXICAL["stress"]))
-    for row in rows:
-        durations = np.array(row["durations"])
-        spoken = durations > 0
-        cell = (np.array(row["tokens"])[spoken], np.array(row["lexical"])[spoken, 0])
-        np.add.at(total, cell, np.log(durations[spoken]))
-        np.add.at(count, cell, 1)
-    return np.where(count > 0, total / np.maximum(count, 1), total.sum() / count.sum())
-
-
-def standardized(x):
-    """Columns z-scored; a missing value counts as its column's lowest (0 when all are missing)."""
-    x = np.nan_to_num(np.where(np.isnan(x), np.fmin.reduce(x, axis=0), x))
-    return (x - x.mean(0)) / (x.std(0) + 1e-9)
-
-
-def contour_shape(early, middle, late):
-    """The ``SHAPES`` index of a contour from three pitch landmarks (semitones)."""
-    if middle - max(early, late) > SHAPE_SEMITONES:
-        return 3
-    if min(early, late) - middle > SHAPE_SEMITONES:
-        return 4
-    return 1 if late - early > SHAPE_SEMITONES else 2 if early - late > SHAPE_SEMITONES else 0
-
-
-def word_prosody(tokens, stress, durations, pitch, trusted, energy, reference):
-    """Per word occurrence of a recording (``pizza.model.word_layout``), [W, 4]
-    (``WORD_TARGETS``), NaN where it cannot be measured. Pitch is the trusted frames only.
-
-    * prominence: within its phrase, the z-scored sum of the z-scored peak pitch,
-      peak vowel energy and longest vowel (log frames minus ``reference``, the
-      mean for that phone and stress, so a naturally long vowel has no head
-      start): an acoustic proxy for where the accent is. 0 alone in a phrase;
-    * shape: the ``SHAPES`` class of its pitch (6+ frames);
-    * excursion: P90 - P10 of its pitch in semitones (4+ frames);
-    * final: on the last word of a phrase, the median of its last third of pitch
-      minus that of its first third (``pizza.evaluate``'s final movement), semitones.
-    """
-    layout = word_layout(tokens[None], torch.ones(1, len(tokens), dtype=torch.bool))
-    count = int(layout.mask.sum())
-    index, phrase, final = layout.index[0].numpy(), layout.phrase[0, :count].numpy(), layout.final[0, :count].numpy()
-    tokens, stress, durations = tokens.numpy(), stress.numpy(), durations.numpy()
-    bounds = np.concatenate(([0], np.cumsum(durations)))
-    semitones, trusted, energy = pitch.numpy() * SEMITONES, trusted.numpy() > 0.5, energy.numpy()
-    out, cues = np.full((count, len(WORD_TARGETS)), np.nan), np.full((count, 3), np.nan)
-    for w in range(count):
-        members = np.flatnonzero(index == w)
-        span = slice(bounds[members[0]], bounds[members[-1] + 1])
-        p = semitones[span][trusted[span]]
-        vowels = [k for k in members if tokens[k] in VOWEL_IDS]
-        vowel_frames = np.concatenate([np.arange(bounds[k], bounds[k + 1]) for k in vowels]) if vowels else np.arange(span.start, span.stop)
-        cues[w] = (p.max() if len(p) else np.nan, energy[vowel_frames].max(),
-                   max(math.log(durations[k]) - reference[tokens[k], stress[k]] for k in vowels) if vowels else np.nan)
-        if len(p) >= 4:
-            out[w, 2] = np.subtract(*np.quantile(p, [0.9, 0.1]))
-        if len(p) >= 6:
-            out[w, 1] = contour_shape(*(np.median(third) for third in np.array_split(p, 3)))
-        third = len(p) // 3
-        if final[w] and third >= 2:
-            out[w, 3] = np.median(p[-third:]) - np.median(p[:third])
-    for key in np.unique(phrase):
-        members = phrase == key
-        out[members, 0] = standardized(standardized(cues[members]).sum(1))
-    return torch.from_numpy(out).float()
-
-
-class AnnotatedDataset:
-    """``reference``: the phone durations prominence is measured against
-    (``duration_reference``); a held-out set takes its training set's."""
-
-    def __init__(self, manifest, config, acoustic_root=None, cache=True, voiced_vowels=False, reference=None):
+class Dataset:
+    def __init__(self, manifest, config):
         self.manifest = Path(manifest)
-        metadata_path = self.manifest.parent / "annotations.json"
+        self.labels = self.manifest.parent
+        metadata_path = self.labels / "annotations.json"
         if not metadata_path.exists():
-            raise ValueError("not an annotation manifest (legacy byte-token manifests are stale): run tiny_voca.annotate")
+            raise ValueError("not a labelled annotation manifest (pizza.labels writes one)")
         metadata = json.loads(metadata_path.read_text())
         if not metadata.get("complete"):
-            raise ValueError("annotation run is incomplete; finish it with --resume before training")
+            raise ValueError("annotation run is incomplete")
         self.annotation = metadata["fingerprint"]
-        self.root = self.manifest.parent / (acoustic_root or metadata["acoustic_root"])   # relative to the manifest
-        self.fingerprint = hashlib.sha256(self.manifest.read_bytes()).hexdigest()
+        self.root = self.labels / metadata["acoustic_root"]   # relative to the manifest
         # Physical LF-delimited records: Unicode separators inside text are data.
         self.rows = [json.loads(line) for line in self.manifest.read_text(encoding="utf-8").split("\n") if line.strip()]
         self.config = config
@@ -170,6 +62,8 @@ class AnnotatedDataset:
                 raise ValueError("manifest rows come from a different annotation run")
             if not len(row["tokens"]) == len(row["durations"]) == len(row["lexical"]):
                 raise ValueError(f"token/duration length mismatch: {row['id']}")
+            if len(row["words"]) != 1 + max(word_owner(torch.tensor(row["tokens"])).tolist(), default=-1):
+                raise ValueError(f"words do not match the phone groups: {row['id']}")
             if any(not 0 <= v < size for features in row["lexical"] for v, size in zip(features, LEXICAL.values(), strict=True)):
                 raise ValueError(f"lexical feature out of range: {row['id']}")
             if sum(row["durations"]) != row["frames"] or min(row["durations"]) < 0:
@@ -183,30 +77,31 @@ class AnnotatedDataset:
         ids = [r["id"] for r in self.rows]
         if len(ids) != len(set(ids)):
             raise ValueError("duplicate IDs in manifest")
+        identity = hashlib.sha256(self.manifest.read_bytes())
+        for row in self.rows:
+            identity.update(hashlib.sha256(self.sidecar(row).read_bytes()).digest())
+        self.fingerprint = identity.hexdigest()
         self.lengths = [r["frames"] for r in self.rows]
         self.token_counts = [len(r["tokens"]) for r in self.rows]
         self.speakers = [r["speaker"] for r in self.rows]
-        self._cache = {} if cache else None
-        self.voiced_vowels = voiced_vowels
-        self.reference = duration_reference(self.rows, config.vocab_size) if reference is None else reference
+        self._cache = {}
+
+    def sidecar(self, row):
+        return (self.labels / row["path"]).with_suffix(".npz")
 
     def __len__(self):
         return len(self.rows)
 
-    def preload(self, indices=None, workers=8):
-        """Read feature files into memory up front (about 10 ms each otherwise
-        lands on the first training steps). Needs ``cache=True``."""
+    def preload(self, workers=8):
+        """Read every clip into memory up front (about 10 ms each otherwise lands on the first training steps)."""
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(workers) as pool:
-            list(pool.map(self.__getitem__, range(len(self)) if indices is None else indices))
+            list(pool.map(self.__getitem__, range(len(self))))
 
     def __getitem__(self, index):
-        if self._cache is not None and index in self._cache:
-            return self._cache[index]
-        item = self.load_item(index)
-        if self._cache is not None:
-            self._cache[index] = item
-        return item
+        if index not in self._cache:
+            self._cache[index] = self.load_item(index)
+        return self._cache[index]
 
     def load_item(self, index):
         row, c = self.rows[index], self.config
@@ -215,59 +110,47 @@ class AnnotatedDataset:
             raise ValueError("feature file escapes the acoustic root")
         stored = torch.load(path, map_location="cpu", weights_only=True)
         t = row["frames"]
-        check = stored["periodicity"]
-        if (stored["mel"].shape != (t, c.n_mels) or stored["prosody"].shape != (t, 3) or check.shape != (t,)
-                or stored["wave"].shape != (t * c.hop,)):
+        if stored["prosody"].shape != (t, 3) or stored["wave"].shape != (t * c.hop,):
             raise ValueError(f"feature dimensions differ from the manifest: {path.name}")
-        if any(not torch.isfinite(x).all() for x in (stored["mel"], stored["prosody"], check, stored["wave"])):
-            raise ValueError("non-finite features")
-        trusted = (check >= 0.30).float()
-        pitch = interpolate_pitch(stored["prosody"][:, 0], trusted.bool())
-        voiced = stored["prosody"][:, 1]
-        energy = (stored["prosody"][:, 2] - c.energy_mean) / c.energy_scale
-        if self.voiced_vowels:
-            # Both trackers miss low, creaky voicing, and a model trained on those labels drops
-            # whole vowels and voiced consonants, which the source then renders as noise bursts
-            # inside the word. Vowels and sonorants are voiced by definition (the language's
-            # inventory says which): mark their frames voiced where the audio is voiced-like
-            # (``voiced_like``), so a stop closure or frication the alignment gave them is not.
-            # Their pitch stays interpolated and untrusted, so the pitch loss ignores what no tracker measured.
-            phones = torch.tensor([t in ALWAYS_VOICED_IDS or t in SONORANT_IDS for t in row["tokens"]])
-            forced = torch.repeat_interleave(phones, torch.tensor(row["durations"])) & voiced_like(energy, stored["mel"])
-            voiced = torch.maximum(voiced, forced.to(voiced.dtype))
+        with np.load(self.sidecar(row)) as side:
+            pitch, voice, state, jitter = (side[k] for k in ("pitch", "voice", "state", "jitter"))
+        if not len(pitch) == len(state) == t:
+            raise ValueError(f"labels differ from the manifest: {row['id']}")
         tokens, lexical, durations = (torch.tensor(row[key], dtype=torch.long) for key in ("tokens", "lexical", "durations"))
-        if not c.hints:
-            lexical[:, HINTS] = 0
+        owner = word_owner(tokens)
+        energy = (stored["prosody"][:, 2] - c.energy_mean) / c.energy_scale
         return {
-            "tokens": tokens, "lexical": lexical, "durations": durations, "speaker": c.speakers.index(row["speaker"]),
-            "wave": stored["wave"], "mel": stored["mel"],
-            # Continuous log pitch, voiced flag, normalized log energy.
-            "prosody": torch.stack((pitch, voiced, energy), dim=-1),
-            "pitch_trusted": trusted,
-            "word_prosody": word_prosody(tokens, lexical[:, 0], durations, pitch, trusted, energy, self.reference),
+            "tokens": tokens, "owner": owner, "lexical": lexical, "durations": durations, "speaker": c.speakers.index(row["speaker"]),
+            "spelling": torch.tensor([word_bytes(w) for w in row["words"]], dtype=torch.long).reshape(-1, 32),
+            "wave": stored["wave"],
+            # Label log pitch, voicing, normalized log energy and cycle jitter, and each frame's pizza.labels state.
+            "controls": torch.stack((torch.from_numpy(pitch), torch.from_numpy(voice), energy, torch.from_numpy(jitter)), -1).float(),
+            "state": torch.from_numpy(state).long(),
+            "reading": torch.from_numpy(reading(owner.numpy(), durations.numpy(), pitch, voice)),
         }
 
 
 def collate(items, shape=None):
-    """A padded batch on the CPU: to the longest item, or to ``shape`` (a
-    sampler's fixed tokens and frames). ``host`` repeats the lengths and the
-    longest window every item fits, for shapes decided without the GPU."""
+    """A padded batch on the CPU: to the longest item, or to ``shape`` (a sampler's fixed tokens and frames).
+    ``host`` repeats the lengths and the longest window every item fits, for shapes decided without the GPU."""
     tokens = shape["tokens"] if shape else max(x["tokens"].numel() for x in items)
-    frames = shape["frames"] if shape else max(x["mel"].shape[0] for x in items)
-    hop = items[0]["wave"].numel() // items[0]["mel"].shape[0]
+    frames = shape["frames"] if shape else max(len(x["state"]) for x in items)
+    words = max(len(x["spelling"]) for x in items)
+    hop = items[0]["wave"].numel() // len(items[0]["state"])
 
-    def pad(key, size):
-        out = items[0][key].new_zeros((len(items), size, *items[0][key].shape[1:]))
+    def pad(key, size, fill=0):
+        out = items[0][key].new_full((len(items), size, *items[0][key].shape[1:]), fill)
         for row, item in zip(out, items):
             row[:len(item[key])] = item[key]
         return out
-    batch = {key: pad(key, tokens) for key in ("tokens", "lexical", "durations", "word_prosody")}   # words: room for one per token
-    batch.update({key: pad(key, frames) for key in ("mel", "prosody", "pitch_trusted")}, wave=pad("wave", frames * hop))
-    batch["token_lengths"] = torch.tensor([x["tokens"].numel() for x in items])
-    batch["frame_lengths"] = torch.tensor([x["mel"].shape[0] for x in items])
+    batch = {key: pad(key, tokens) for key in ("tokens", "lexical", "durations")}
+    batch.update(owner=pad("owner", tokens, -1), spelling=pad("spelling", words), wave=pad("wave", frames * hop),
+                 **{key: pad(key, frames) for key in ("controls", "state")})
+    batch["frame_lengths"] = torch.tensor([len(x["state"]) for x in items])
     batch["speakers"] = torch.tensor([x["speaker"] for x in items])
+    batch["reading"] = torch.stack([x["reading"] for x in items])
     shortest = shape["shortest"] if shape else int(batch["frame_lengths"].min())
-    return {**batch, "host": {"token_lengths": batch["token_lengths"], "frame_lengths": batch["frame_lengths"], "shortest": shortest}}
+    return {**batch, "host": {"shortest": shortest}}
 
 
 def pin(batch):
@@ -277,27 +160,6 @@ def pin(batch):
 def to_device(batch, device):
     """Pinned (``pin``) batches copy without making the CPU wait."""
     return {key: value if key == "host" else value.to(device, non_blocking=True) for key, value in batch.items()}
-
-
-def prefetch(make, depth=2):
-    """``make()`` batches in a background thread, ``depth`` ahead of the consumer.
-    Order is preserved, so a seeded sampler gives the same data as without it."""
-    import queue
-    import threading
-    ready = queue.Queue(depth)
-
-    def work():
-        try:
-            while True:
-                ready.put(make())
-        except BaseException as error:
-            ready.put(error)
-    threading.Thread(target=work, daemon=True).start()
-    while True:
-        item = ready.get()
-        if isinstance(item, BaseException):
-            raise item
-        yield item
 
 
 class TemperedSampler:

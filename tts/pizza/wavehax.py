@@ -10,14 +10,6 @@ from .source import cycle_phase
 from .pack4 import SplitHead
 
 
-def sinc(x):
-    if torch.onnx.is_in_onnx_export():
-        radians = x * torch.pi
-        zero = radians == 0
-        return torch.where(zero, 1., radians.sin() / torch.where(zero, 1., radians))
-    return torch.sinc(x)
-
-
 class Block(nn.Module):
     def __init__(self):
         super().__init__()
@@ -76,7 +68,7 @@ class Wavehax(nn.Module):
         gains = torch.cat((periodic, gains[:, 1:]), dim=1)
         return F.interpolate(gains, scale_factor=self.hop, mode="linear")
 
-    def excitation(self, f0, voicing, x, jitter=None, seed=0, white=None):
+    def excitation(self, f0, voicing, x, jitter, seed=0, white=None):
         return self.excitation_chunk(f0, voicing, x, jitter, seed=seed, white=white)[0]
 
     def excitation_chunk(self, f0, voicing, x, jitter, seed=0, state=None, white=None, lo=0, hi=None):
@@ -94,21 +86,18 @@ class Wavehax(nn.Module):
                 white = torch.randn_like(hz[:,None])
             noise = F.conv1d(white,self.noise_bands,padding=self.TAPS//2)[...,samples]
             hz = hz[:,samples]
-            depth = None if jitter is None else jitter[:,lo:hi].float().clamp(0,.35).repeat_interleave(self.hop,1)
-            phase,speed,amp,state = cycle_phase(hz,depth,self.rate,seed,state)
+            depth = jitter[:,lo:hi].float().clamp(0,.35).repeat_interleave(self.hop,1)
+            phase,speed,state = cycle_phase(hz,depth,self.rate,seed,state)
             n = (self.rate/(2*hz*speed)).floor().clamp_min(1)
-            harmonic = n*sinc(n*phase)/sinc(phase)*((n+1)*phase*math.pi).sin()
+            harmonic = n*torch.sinc(n*phase)/torch.sinc(phase)*((n+1)*phase*math.pi).sin()
             gains = self.interpolated_gains(x,voicing)[...,samples]
-            source = .1*(2/n).sqrt()*gains[:,0]*harmonic*amp + .02*(gains[:,1:].exp()*noise).sum(1)
+            source = .1*(2/n).sqrt()*gains[:,0]*harmonic + .02*(gains[:,1:].exp()*noise).sum(1)
         return source, state
 
     def coefficients(self, x, real, imag):
-        # Reflect padding needs four frames. Keep the extent dynamic in exported graphs.
+        # Reflect padding needs four frames.
         frames = x.shape[-1]
-        if torch.onnx.is_in_onnx_export():
-            index = torch.arange(torch.as_tensor(frames).clamp_min(4)).clamp_max(frames - 1)
-            x, real, imag = (v.index_select(-1, index) for v in (x, real, imag))
-        elif frames < 4:
+        if frames < 4:
             x, real, imag = (F.pad(v, (0, 4 - frames), mode="replicate") for v in (x, real, imag))
         planes = torch.stack((real, imag, self.prior(real), self.prior(imag), self.condition(x)), dim=1)
         return self.head(planes.contiguous(memory_format=torch.channels_last))[..., :frames].float()

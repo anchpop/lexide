@@ -1,13 +1,11 @@
+"""Reconstruction losses and StyleTTS 2's critics for the decoder."""
+
 import functools
 import math
 import torch
 from torch import nn
 from torch.nn import functional as F
 from torch.nn.utils.parametrizations import weight_norm
-
-
-def masked_mean(value, mask):
-    return (value * mask).sum() / mask.sum().clamp_min(1)
 
 
 def magnitude(wave, fft, hop, window):
@@ -29,41 +27,6 @@ def mel_filterbank(sample_rate, fft, n_mels):
     falling = (points[2:, None] - bins[None]) / (points[2:] - points[1:-1])[:, None]
     weights = torch.minimum(rising, falling).clamp_min(0) * (2.0 / (points[2:] - points[:-2]))[:, None]
     return weights.float()
-
-
-class SpectralLoss(nn.Module):
-    """Multi-resolution STFT and log-mel distances over whole utterances.
-
-    Frames whose centre lies beyond an utterance's length are masked, so padded
-    batches give the same value as the utterances would alone. No parameters.
-    """
-
-    def __init__(self, sample_rate, resolutions=((512, 128), (1024, 256), (2048, 512)), mel=(1024, 256, 80)):
-        super().__init__()
-        self.resolutions, self.mel = tuple(resolutions), tuple(mel)
-        for fft in {fft for fft, _ in self.resolutions} | {self.mel[0]}:
-            self.register_buffer(f"window_{fft}", torch.hann_window(fft), persistent=False)
-        self.register_buffer("filters", mel_filterbank(sample_rate, self.mel[0], self.mel[2]), persistent=False)
-
-    def log_mel(self, wave):
-        fft, hop, _ = self.mel
-        return torch.log((self.filters @ magnitude(wave, fft, hop, getattr(self, f"window_{fft}"))).clamp_min(1e-5))
-
-    def forward(self, predicted, target, lengths):
-        total = predicted.new_zeros((), dtype=torch.float32)
-        for fft, hop in self.resolutions:
-            window = getattr(self, f"window_{fft}")
-            p, t = magnitude(predicted, fft, hop, window), magnitude(target, fft, hop, window)
-            mask = (torch.arange(p.shape[-1], device=p.device)[None] * hop < lengths[:, None]).float()[:, None]
-            logarithmic = ((p.clamp_min(1e-5).log() - t.clamp_min(1e-5).log()).abs() * mask).sum() / (mask.sum() * p.shape[1]).clamp_min(1)
-            # Spectral convergence per utterance; the floor keeps silent input finite.
-            convergence = (((p - t).square() * mask).sum((1, 2)) + 1e-9).sqrt() / (t.square() * mask).sum((1, 2)).sqrt().clamp_min(1.0)
-            total = total + logarithmic + convergence.mean()
-        hop = self.mel[1]
-        p, t = self.log_mel(predicted), self.log_mel(target)
-        mask = (torch.arange(p.shape[-1], device=p.device)[None] * hop < lengths[:, None]).float()[:, None]
-        mel = ((p - t).abs() * mask).sum() / (mask.sum() * p.shape[1]).clamp_min(1)
-        return total / len(self.resolutions), mel
 
 
 class MelConvergenceLoss(nn.Module):
@@ -246,3 +209,75 @@ class StyleCritics(nn.Module):
         loss = (1 - self.wd(slm["real"])).square().mean() + self.wd(slm["fake"].detach()).square().mean()
         loss.backward()
         return loss.detach()
+
+
+class PhonationMel(MelConvergenceLoss):
+    """``MelConvergenceLoss`` that compares only the coarse spectral envelope (eight-band groups) where the frame's
+    ``pizza.labels`` state is creak or unknown, blended by overlap with each analysis window."""
+
+    def forward(self, predicted, target, state):
+        uncertain = (state >= 3).float()
+        total = 0.0
+        for fft, hop, width in self.resolutions:
+            window, bank = getattr(self, f"window_{fft}"), getattr(self, f"filters_{fft}")
+            spectra = [bank @ magnitude(w, fft, hop, window).square() for w in (predicted, target)]
+            kernel = window.square()[None, None]
+            weight = F.conv1d(uncertain.repeat_interleave(256, 1)[:, None], kernel, stride=hop, padding=fft // 2) / kernel.sum()
+            fine = [(x.clamp_min(0).add(1e-5).log() + 4) / 4 for x in spectra]
+            coarse = [(x.unflatten(1, (8, 16)).mean(2).clamp_min(0).add(1e-5).log() + 4) / 4 for x in spectra]
+            error = (fine[0] - fine[1]).abs().mean(1) * (1 - 0.85 * weight[:, 0])
+            error += (coarse[0] - coarse[1]).abs().mean(1) * (0.85 * weight[:, 0])
+            total += error.mean() / fine[1].abs().mean().clamp_min(1e-5)
+        return total / len(self.resolutions)
+
+
+def grid_consistency(rate, window, generator, wave, features, style, source, voiced, bands=((1000., 4500.),)):
+    """The generator's sensitivity to its own output grid, as a loss (Codex, round 5). The first
+    two utterances are rendered again from the same excitation and input, delayed by
+    a random fraction of the generator's hop, and the delay undone (``Wavehax.render``). A
+    voice renders the same either way; images of it around the synthesis frame rate
+    move with the grid. Their difference's energy in 1–4.5 kHz over voiced frames, relative to the band's energy."""
+    k = min(2, len(wave))
+    delay = torch.randint(1, generator.hop, (1,), device=wave.device)
+    shifted = generator.render(features[:k], style[:k], source[:k], delay)
+    with torch.autocast(wave.device.type, enabled=False):
+        a, b = (torch.stft(w.float(), 512, 128, window=window, return_complex=True) for w in (wave[:k], shifted))
+    # STFT frames (every 128 samples) over voiced acoustic frames (256), the crop's edge frames left out.
+    frame = (torch.arange(a.shape[-1], device=wave.device) // 2).clamp(max=voiced.shape[1] - 1)
+    weight = voiced[:k, frame] * F.pad(torch.ones(a.shape[-1] - 4, device=wave.device), (2, 2))
+
+    def relative(lo, hi):
+        bins = slice(math.ceil(lo * 512 / rate), math.ceil(hi * 512 / rate))
+        power = (a[:, bins].abs().square() * weight[:, None]).sum()
+        return ((a[:, bins] - b[:, bins]).abs().square() * weight[:, None]).sum() / (power + 1e-6)
+    return sum(relative(lo, hi) for lo, hi in bands) / len(bands)
+
+
+SLM_EVERY = 10     # the speech-model critic head trains every this many steps
+
+
+def adversarial(loss, wave, real, slm, critics, critic_optimizer, step, ramp, critic_share=0.5, feature_matching=2.0):
+    """StyleTTS 2's GAN step at unit weights, ramped by ``ramp``; runs the generator's backward. The waveform critics
+    judge a random ``critic_share`` of the utterances, at full length, once for both sides
+    (``StyleCritics.joint_backward``); the speech-model head judges all of them, and trains every ``SLM_EVERY``th step.
+    The critics update after both gradients are taken. Returns the total loss and its terms."""
+    scale = torch.as_tensor(ramp, device=wave.device)
+    count = math.ceil(critic_share * len(wave))
+    rows = torch.rand(len(wave), device=wave.device).topk(count).indices
+    critic_optimizer.zero_grad(set_to_none=True)
+    judged = wave[rows].detach().requires_grad_()
+    d_loss, fooled, matching, gradient = critics.joint_backward(real[rows], judged, scale, feature_matching)
+    if step % SLM_EVERY == 0:
+        d_loss = d_loss + critics.head_backward(slm)
+    critics.requires_grad_(False)
+    try:
+        slm_gan = (1 - critics.wd(slm["fake"])).square().mean()
+        loss = loss + ramp * slm_gan
+        torch.autograd.backward([loss, wave], [None, torch.zeros_like(wave).index_copy(0, rows, gradient)])
+    finally:
+        critics.requires_grad_(True)
+    critic_grad = nn.utils.clip_grad_norm_(critics.parameters(), 10)
+    critic_optimizer.step()
+    loss = loss.detach() + scale * (fooled + feature_matching * matching)
+    return loss, dict(discriminator=d_loss, adversarial=fooled, feature_matching=matching, slm_adversarial=slm_gan,
+                      critic_grad_norm=critic_grad)

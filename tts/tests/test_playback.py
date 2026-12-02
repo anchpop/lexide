@@ -1,18 +1,20 @@
-"""Playback edits on known contours; held-out v11 rarely produces a within-vowel spike."""
-import math
-from types import SimpleNamespace
-
+"""Inference-time pauses: minimum lengths at punctuation inside the utterance."""
 import torch
 
-from pizza.model import Voca
+from pizza.config import Config
+from pizza.model import Pizza
+from pizza.text import BOS, EOS, SP, SYMBOL_TO_ID
 
 
-def test_spike_threshold_depends_on_phone_ownership():
-    model = SimpleNamespace(voiced_tokens=torch.tensor([False, True]))
-    tokens = torch.tensor([[1, 1, 0]])
-    owner = torch.tensor([[0, 0, 0, 0, 1, 1, 2, 2, 2]])
-    p = torch.zeros(1, 9, 3)
-    p[0, [1, 3, 7], 0] = torch.tensor([4., 4., 10.]) * math.log(2) / 12
-    expected = p.clone()
-    expected[0, [1, 7], 0] = 0
-    torch.testing.assert_close(Voca.remove_pitch_spikes(model, p, tokens, owner), expected)
+def test_pause_floors():
+    """A comma gets the phrase pause, ``?!`` one stop pause on its first mark, the final stop none; a dash the model
+    did not pause at joins words."""
+    model = Pizza(Config())
+    symbols = [BOS, "ɪ", ",", "b", "?", "!", "b", "—", "ɪ", SP, "b", ".", EOS]
+    tokens = torch.tensor([[SYMBOL_TO_ID[s] for s in symbols]])
+    durations = torch.tensor([[5, 4, 2, 4, 3, 1, 4, 0, 4, 0, 4, 2, 0]])
+    floored = model.pause_floors(durations, tokens, 0.15, 0.3)[0].tolist()
+    comma, stop = 15, 29     # ceil(seconds * 24000 / 256)
+    expected = durations[0].tolist()
+    expected[2], expected[4] = comma, stop - 1     # the run "?!" already has the "!" frame
+    assert floored == expected

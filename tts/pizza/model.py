@@ -1,247 +1,225 @@
-"""Text encoding, alignment and synthesis controls."""
+"""The speech model: text encoder, timing and melody predictor, and waveform decoder.
 
-from dataclasses import dataclass
+A sentence's reading is eight numbers, the mean log phone length and the mean log pitch of four overlapping regions
+(``regions``). Training reads them from the recording (``pizza.data.reading``); synthesis draws them from a flow conditioned on
+the text and the voice (``Regional``), seeded by the take. With the reading, the voice style and each phone's
+prominence, a convolutional head predicts phone lengths and pause presence, and a style-conditioned LSTM predicts
+pitch, voicing, energy and cycle jitter per 256-sample frame. The decoder renders 24 kHz audio from the text
+encoder's phone states and those controls.
+"""
+
 import math
 import torch
 from torch import nn
 from torch.nn import functional as F
-from .text import ALWAYS_VOICED, LEXICAL, PHONE_IDS, PHRASE_BREAKS, SYMBOL_TO_ID, SYMBOLS
+
+from .encoder import TextEncoder
+from .styletts import AdainResBlk1d, Decoder
+from .text import PHONE_IDS, SYMBOL_TO_ID, SYMBOLS
+
+PHONE_TABLE = torch.zeros(len(SYMBOLS), dtype=torch.bool)
+PHONE_TABLE[sorted(PHONE_IDS)] = True
+# Punctuation that gets an inference-time minimum pause: 1 phrase-internal, 2 sentence end.
+PAUSE_KIND = torch.zeros(len(SYMBOLS), dtype=torch.long)
+PAUSE_KIND[[SYMBOL_TO_ID[p] for p in (",", ";", ":", "—")]] = 1
+PAUSE_KIND[[SYMBOL_TO_ID[p] for p in (".", "?", "!", "…")]] = 2
+PITCH_LIMITS = (math.log(25 / 200), math.log(1000 / 200))      # log(F0 / 200 Hz)
+STYLE_HEAD = 16      # the style channels the predictor reads
+REGIONS = 4
+UNKNOWN = 4          # pizza.labels state of frames whose pitch no tracker confirmed
 
 
 class UtteranceTooLong(ValueError):
     """The utterance needs more frames than ``max_frames``: split the input."""
 
 
-def add_lexical_embeddings(module, channels):
-    """One embedding per parallel token feature (``pizza.text.LEXICAL``) on ``module``.
-    Every feature but stress embeds "none" as zero, so a token without it (a
-    language without tone, a pause without a part of speech, a masked word)
-    gets nothing added."""
-    for name, size in LEXICAL.items():
-        setattr(module, name, nn.Embedding(size, channels, padding_idx=None if name == "stress" else 0))
+def regions(phones):
+    """[B, N] the tokens that are word phones -> [B, N, REGIONS] triangular windows on spoken-phone rank."""
+    rank = phones.long().cumsum(1) - 1
+    pos = rank.clamp_min(0) * (REGIONS - 1) / (phones.sum(1, keepdim=True) - 1).clamp_min(1)
+    return (1 - (pos[..., None] - torch.arange(REGIONS, device=phones.device)).abs()).clamp_min(0)
 
 
-def embed_tokens(module, tokens, lexical):
-    """tokens [B, N], lexical [B, N, len(LEXICAL)] -> [B, N, C]."""
-    return module.tokens(tokens) + sum(getattr(module, name)(lexical[..., i]) for i, name in enumerate(LEXICAL))
+def pool(weights, values):
+    w = weights.transpose(1, 2)
+    return (w @ values) / w.sum(-1, keepdim=True).clamp_min(1e-6)
 
 
-PHONE_TABLE = torch.zeros(len(SYMBOLS), dtype=torch.bool)
-PHONE_TABLE[sorted(PHONE_IDS)] = True
-BREAK_TABLE = torch.zeros(len(SYMBOLS), dtype=torch.bool)
-BREAK_TABLE[[SYMBOL_TO_ID[p] for p in PHRASE_BREAKS]] = True
+def gather(x, index):
+    return x[torch.arange(len(x), device=x.device)[:, None], index]
 
 
-@dataclass
-class Words:
-    """The word occurrences of a padded batch, with room for one per token (W = N)."""
-    index: torch.Tensor     # [B, N] each token's word, -1 for tokens that are not phones
-    members: torch.Tensor   # [B, W, N] 1 where token n belongs to word w (pooling and broadcasting are matrix products)
-    mask: torch.Tensor      # [B, W] real words
-    phrase: torch.Tensor    # [B, W] the phrase-break tokens before the word: equal within an intonation phrase
-    final: torch.Tensor     # [B, W] the last word of its phrase
-    same: torch.Tensor      # [B, W, W] two real words of the same phrase
-
-    def pool(self, x):
-        """[B, N, C] per token -> [B, W, C] the mean over each word's phones."""
-        return (self.members.to(x.dtype) @ x) / self.members.sum(-1, keepdim=True).clamp_min(1).to(x.dtype)
-
-    def spread(self, x):
-        """[B, W, C] per word -> [B, N, C] on each word's phones, 0 on other tokens."""
-        return self.members.transpose(1, 2).to(x.dtype) @ x
-
-    def standardize(self, x):
-        """[B, W] -> z-scores within each phrase (0 for a word alone in its phrase)."""
-        same = self.same.to(x.dtype)
-        count = same.sum(-1).clamp_min(1)
-        mean = (same @ x[..., None])[..., 0] / count
-        variance = (same @ (x - mean).square()[..., None])[..., 0] / count
-        return (x - mean) * torch.rsqrt(variance + 1e-4) * self.mask
+def word_owner(tokens):
+    """Each token's word occurrence as ``pizza.text.tokenize`` numbers them (maximal runs of phones), -1 for other tokens."""
+    phone = PHONE_TABLE.to(tokens.device)[tokens]
+    start = phone & ~F.pad(phone[..., :-1], (1, 0))
+    return torch.where(phone, start.long().cumsum(-1) - 1, -1)
 
 
-def word_layout(tokens, mask, phones=PHONE_TABLE, breaks=BREAK_TABLE):
-    """Word occurrences from the tokens alone, as ``pizza.text.tokenize`` numbers
-    them: a word is a maximal run of phones, because break tokens always
-    separate words. Phrases end at ``PHRASE_BREAKS`` punctuation. ``phones`` and
-    ``breaks`` are per-symbol tables on the tokens' device."""
-    phone = phones[tokens] & mask
-    start = phone & ~F.pad(phone[:, :-1], (1, 0))
-    index = torch.where(phone, start.long().cumsum(1) - 1, -1)
-    size = tokens.shape[1]
-    members = index[:, None, :] == torch.arange(size, device=tokens.device)[None, :, None]
-    words = members.any(-1)
-    before = (breaks[tokens] & mask).long().cumsum(1)
-    phrase = torch.where(members, before[:, None, :], -1).amax(-1)
-    following = F.pad(phrase[:, 1:], (0, 1), value=-1)
-    same = (phrase[:, :, None] == phrase[:, None, :]) & words[:, :, None] & words[:, None, :]
-    return Words(index, members, words, phrase, words & (following != phrase), same)
-
-
-def position_in_token(durations, index, frame):
-    """[B, F, 3] for frames ``frame`` [B, F] owned by tokens ``index`` [B, F]: where
-    the frame's centre sits inside its token (and 1 minus that) and the token's log length."""
-    owned = durations.gather(1, index).clamp_min(1)
-    start = durations.cumsum(1).gather(1, index) - durations.gather(1, index)
-    relative = (frame - start + 0.5) / owned
-    return torch.stack((relative, 1 - relative, torch.log1p(owned.float()) / 4), dim=-1)
-
-
-def length_mask(lengths, size=None):
-    size = int(lengths.max()) if size is None else size
-    return torch.arange(size, device=lengths.device)[None, :] < lengths[:, None]
-
-
-def rotary_table(size, width, device):
-    inverse = 1.0 / (10000 ** (torch.arange(0, width, 2, device=device, dtype=torch.float32) / width))
-    angle = torch.arange(size, device=device, dtype=torch.float32)[:, None] * inverse[None]
-    return angle.cos(), angle.sin()
-
-
-def rotate(x, table):
-    cos, sin = table[0].to(x.dtype), table[1].to(x.dtype)
-    a, b = x[..., 0::2], x[..., 1::2]
-    return torch.stack((a * cos - b * sin, a * sin + b * cos), dim=-1).flatten(-2)
-
-
-class Attention(nn.Module):
-    """Self-attention with rotary (relative) positions: no absolute position
-    table, so utterances longer than those seen in training stay in range."""
-
-    def __init__(self, channels, heads, dropout):
+class Head(nn.Module):
+    def __init__(self, inputs, width, outputs):
         super().__init__()
-        self.heads, self.dropout = heads, dropout
-        self.qkv = nn.Linear(channels, 3 * channels)
-        self.out = nn.Linear(channels, channels)
+        self.input = nn.Linear(inputs, width)
+        self.blocks = nn.ModuleList(nn.Sequential(nn.Conv1d(width, width, 3, padding=1), nn.SiLU(),
+                                                  nn.Conv1d(width, width, 3, padding=1)) for _ in range(2))
+        self.out = nn.Linear(width, outputs)
 
-    def forward(self, x, mask, table):
-        b, t, c = x.shape
-        q, k, v = self.qkv(x).view(b, t, 3, self.heads, c // self.heads).permute(2, 0, 3, 1, 4)
-        y = F.scaled_dot_product_attention(rotate(q, table), rotate(k, table), v, attn_mask=mask[:, None, None, :],
-                                           dropout_p=self.dropout if self.training else 0.0)
-        return self.out(y.transpose(1, 2).reshape(b, t, c))
-
-
-class Block(nn.Module):
-    def __init__(self, c):
-        super().__init__()
-        self.norm1 = nn.LayerNorm(c.channels)
-        self.attention = Attention(c.channels, c.heads, c.dropout)
-        self.norm2 = nn.LayerNorm(c.channels)
-        self.depthwise = nn.Conv1d(c.channels, c.channels, c.kernel, padding=c.kernel // 2, groups=c.channels)
-        self.expand = nn.Linear(c.channels, c.feedforward)
-        self.project = nn.Linear(c.feedforward, c.channels)
-        self.dropout = nn.Dropout(c.dropout)
-
-    def forward(self, x, mask, table):
-        keep = mask[..., None]
-        x = (x + self.dropout(self.attention(self.norm1(x), mask, table))) * keep
-        # Mask before the convolution so padded positions cannot leak back in.
-        y = self.depthwise((self.norm2(x) * keep).transpose(1, 2)).transpose(1, 2)
-        y = self.project(self.dropout(F.gelu(self.expand(y))))
-        return (x + self.dropout(y)) * keep
-
-
-class Stack(nn.Module):
-    def __init__(self, c, layers):
-        super().__init__()
-        self.blocks = nn.ModuleList(Block(c) for _ in range(layers))
-        self.norm = nn.LayerNorm(c.channels)
-        self.width = c.channels // c.heads
-
-    def forward(self, x, mask):
-        table = rotary_table(x.shape[1], self.width, x.device)
+    def forward(self, x, keep):
+        h = self.input(x).transpose(1, 2) * keep[:, None]
         for block in self.blocks:
-            x = block(x, mask, table)
-        return self.norm(x) * mask[..., None]
+            h = (h + block(h)) * keep[:, None]
+        return self.out(h.transpose(1, 2))
 
 
-class Front(nn.Module):
-    """``layers`` blocks before a text encoder, added to its input through a projection that starts at zero, so a model
-    with a front starts as the one without. The phonemes-only model learns there what yap's hints told the original
-    (pizza.distill)."""
+class Regional(nn.Module):
+    """A flow (12 Euler steps) over the normalized reading, conditioned on the text pooled over the four regions and the
+    voice. ``mean`` and ``scale`` normalize the training set's readings."""
 
-    def __init__(self, c, layers):
+    def __init__(self, width, speakers):
         super().__init__()
-        self.stack = Stack(c, layers)
-        self.out = nn.Linear(c.channels, c.channels)
-        nn.init.zeros_(self.out.weight)
-        nn.init.zeros_(self.out.bias)
+        self.voice = nn.Embedding(speakers, 16)
+        self.text = nn.Sequential(nn.Linear(width, 24), nn.SiLU())
+        self.velocity = nn.Sequential(nn.Linear(REGIONS * 24 + 16 + 2 * REGIONS + 3, 128), nn.SiLU(),
+                                      nn.Linear(128, 128), nn.SiLU(), nn.Linear(128, 2 * REGIONS))
+        self.register_buffer("mean", torch.zeros(2 * REGIONS))
+        self.register_buffer("scale", torch.ones(2 * REGIONS))
 
-    def forward(self, x, mask):
-        return x + self.out(self.stack(x, mask)) * mask[..., None]
+    def condition(self, context, speaker):
+        return torch.cat((self.text(context).flatten(1), self.voice(speaker)), 1)
+
+    def forward(self, condition, x, t):
+        phase = math.pi * t
+        return self.velocity(torch.cat((condition, x, t, phase.sin(), phase.cos()), 1))
+
+    def normalize(self, reading):
+        return ((reading - self.mean) / self.scale).clamp(-4, 4)
+
+    def loss(self, condition, target):
+        noise = torch.randn_like(target)
+        t = torch.rand_like(target[:, :1])
+        return (self(condition, noise.lerp(target, t), t) - (target - noise)).square().mean()
+
+    def sample(self, condition, take=None):
+        """A normalized reading: from the seeded noise of ``take``, or the central one (from zero) without."""
+        x = torch.zeros(len(condition), 2 * REGIONS, device=condition.device)
+        if take is not None:
+            generator = torch.Generator(device=condition.device).manual_seed(take)
+            x = torch.randn(x.shape, device=condition.device, generator=generator)
+        for step in range(12):
+            x = x + self(condition, x, torch.full_like(x[:, :1], step / 12)) / 12
+        return x.clamp(-4, 4)
 
 
-class Voca(nn.Module):
-    """Phoneme, lexical-feature and voice
-    embeddings, the transformer text encoder, the token tables, and the
-    synthesis-time rules (pause gating and floors, voiced vowels, pitch range and wobble)."""
+class Melody(nn.Module):
+    """StyleTTS 2's F0/energy branches on a shared bidirectional LSTM: frame inputs -> [B, F, 4] raw pitch, voicing
+    logit, energy and jitter."""
+
+    def __init__(self, c, inputs):
+        super().__init__()
+        d = c.style_prosody_channels
+        self.shared = nn.LSTM(inputs, d // 2, batch_first=True, bidirectional=True)
+
+        def branch():
+            return nn.ModuleList(AdainResBlk1d(i, o, STYLE_HEAD, c.dropout) for i, o in ((d, d), (d, d // 2), (d // 2, d // 2)))
+        self.F0, self.N = branch(), branch()
+        self.F0_proj = nn.Conv1d(d // 2, 2, 1)
+        self.N_proj = nn.Conv1d(d // 2, 2, 1)
+
+    def forward(self, frames, style):
+        x = self.shared(frames)[0].transpose(1, 2)
+        f0, n = x, x
+        for block in self.F0:
+            f0 = block(f0, style)
+        for block in self.N:
+            n = block(n, style)
+        return torch.cat((self.F0_proj(f0), self.N_proj(n)), dim=1).transpose(1, 2)
+
+
+class Pizza(nn.Module):
+    """Inputs per sentence: tokens [B, N], owner [B, N] (``word_owner``), lexical [B, N, len(LEXICAL)], spelling
+    [B, W, SPELLING] (``pizza.encoder.word_bytes`` of each word occurrence) and speakers [B]."""
 
     def __init__(self, config):
         super().__init__()
         self.config = c = config
-        self.tokens = nn.Embedding(c.vocab_size, c.channels, padding_idx=0)
-        add_lexical_embeddings(self, c.channels)
-        self.voices = nn.Embedding(len(c.speakers), c.channels)
-        self.front = Front(c, c.front_layers) if c.front_layers else None
-        self.encoder = Stack(c, c.encoder_layers)
+        code = 4     # per phone: its regions' reading (two values and two zeros) plus its word's prominence
+        self.encoder = TextEncoder(c.vocab_size, c.channels)
+        self.style = nn.Embedding(len(c.speakers), c.style_dim)
+        self.duration = Head(c.channels + STYLE_HEAD + code, c.channels, 2)
+        self.prominence = nn.Sequential(nn.Linear(c.channels + code, 48), nn.SiLU(), nn.Linear(48, 1))
+        self.prominence_gain = nn.Linear(1, code, bias=False)
+        nn.init.zeros_(self.prominence_gain.weight)
+        self.melody = Melody(c, c.channels + STYLE_HEAD + code + 4)
+        self.regional = Regional(c.channels, len(c.speakers))
+        self.decoder = Decoder(c)
         self.register_buffer("phone_tokens", PHONE_TABLE.clone(), persistent=False)
-        self.register_buffer("phrase_breaks", BREAK_TABLE.clone(), persistent=False)
-        voiced = torch.zeros(c.vocab_size, dtype=torch.bool)
-        voiced[[SYMBOL_TO_ID[v] for v in ALWAYS_VOICED]] = True
-        self.register_buffer("voiced_tokens", voiced, persistent=False)
-        # Punctuation that gets an inference-time minimum pause: 1 phrase-internal, 2 sentence end.
-        kind = torch.zeros(c.vocab_size, dtype=torch.long)
-        kind[[SYMBOL_TO_ID[p] for p in (",", ";", ":", "—")]] = 1
-        kind[[SYMBOL_TO_ID[p] for p in (".", "?", "!", "…")]] = 2
-        self.register_buffer("pause_kind", kind, persistent=False)
+        self.register_buffer("pause_kind", PAUSE_KIND.clone(), persistent=False)
 
-    def encode(self, tokens, lexical, lengths, speakers):
-        if (tokens.ndim != 2 or lexical.shape != (*tokens.shape, len(LEXICAL)) or lengths.shape != (tokens.shape[0],)
-                or speakers.shape != lengths.shape):
-            raise ValueError(f"expected tokens[B,N], lexical[B,N,{len(LEXICAL)}], lengths[B], speakers[B]")
-        # Value checks wait for the GPU; training data was validated when it was loaded.
-        if tokens.shape[1] > self.config.max_tokens or not self.training and bool(((lengths < 1) | (lengths > tokens.shape[1])).any()):
-            raise ValueError("invalid token length")
-        mask = length_mask(lengths, tokens.shape[1])
-        x = (embed_tokens(self, tokens, lexical) + self.voices(speakers)[:, None]) * mask[..., None]
-        if self.front is not None:
-            x = self.front(x, mask)
-        return self.encoder(x, mask), mask
+    def context(self, tokens, owner, lexical, spelling, speakers):
+        """-> phone states [B, N, C], region weights [B, N, REGIONS], voice styles [B, S], the reading flow's condition."""
+        h = self.encoder(tokens, lexical, owner, spelling)
+        phones = owner >= 0
+        weights = regions(phones)
+        return h, weights, self.style(speakers), self.regional.condition(pool(weights * phones[..., None], h), speakers)
 
-    def words(self, tokens, mask):
-        return word_layout(tokens, mask, self.phone_tokens, self.phrase_breaks)
+    def phones(self, h, weights, style, reading, tokens, owner):
+        """A normalized reading [B, 2 * REGIONS] -> duration outputs [B, N, 2] (log(1 + frames), pause presence logit)
+        and the predictor's phone inputs."""
+        code = weights @ F.pad(reading.reshape(-1, REGIONS, 2), (0, 2))
+        # Pool the phones of each word (slot 0 collects the other tokens) and add the word's prominence.
+        slot = owner + 1
+        inputs = torch.cat((h, code), 2)
+        words = torch.zeros_like(inputs).scatter_add(1, slot[:, :, None].expand_as(inputs), inputs)
+        counts = torch.zeros_like(slot).scatter_add(1, slot, torch.ones_like(slot)).clamp_min(1)
+        salience = self.prominence(words / counts[:, :, None])
+        code = code + self.prominence_gain(gather(salience, slot)) * (owner >= 0)[:, :, None]
+        x = torch.cat((h, style[:, None, :STYLE_HEAD].expand(-1, h.size(1), -1), code), 2)
+        return self.duration(x, tokens != 0), x
 
-    def align(self, durations, token_mask, frames=None):
-        """Integer durations (zero is allowed for pause tokens) -> the token each
-        frame belongs to [B, F], the frame mask and the frame counts. ``frames``:
-        the longest utterance's frame count when the caller knows it (no GPU wait)."""
-        if durations.shape != token_mask.shape:
-            raise ValueError("invalid durations")
-        lengths = durations.sum(1)
-        if not self.training:
-            if bool((durations < 0).any()) or bool((durations[~token_mask] != 0).any()):
-                raise ValueError("invalid durations")
-            if bool((lengths < 1).any()):
-                raise ValueError("utterance has no frames")
-            if bool((lengths > self.config.max_frames).any()):
-                raise UtteranceTooLong("utterance exceeds max_frames; split the input")
-        size = int(lengths.max()) if frames is None else frames
-        frame = torch.arange(size, device=durations.device)[None].expand(durations.shape[0], size).contiguous()
-        index = torch.searchsorted(durations.cumsum(1), frame, right=True).clamp(max=durations.shape[1] - 1)
-        return index, frame < lengths[:, None], lengths
+    def frames(self, x, owner, durations, frame, style):
+        """Frames [B, F] of utterances with these durations -> the decoder's text [B, F, C] and controls [B, F, 4]:
+        log(F0 / 200 Hz), voicing, energy and jitter."""
+        end = durations.cumsum(1)
+        index = torch.searchsorted(end.contiguous(), frame.contiguous(), right=True).clamp_max(durations.size(1) - 1)
+        length = durations.gather(1, index)
+        place = ((frame - (end - durations).gather(1, index) + 0.5) / length.clamp_min(1)).clamp(0, 1)
+        timing = torch.stack((place, (torch.pi * place).sin(), length.log1p(), (owner >= 0).gather(1, index).float()), 2)
+        hidden = gather(x, index)
+        raw = self.melody(torch.cat((hidden, timing), 2), style[:, :STYLE_HEAD])
+        controls = torch.stack((raw[:, :, 0].clamp(*PITCH_LIMITS), raw[:, :, 1].sigmoid(), raw[:, :, 2].clamp(-5, 4),
+                                0.35 * raw[:, :, 3].sigmoid()), 2)
+        return hidden[:, :, :self.config.channels], controls
 
-    def gate_pauses(self, frames, presence, tokens, mask):
-        """Every phoneme is audible for at least one frame. A pause-capable token
-        (edge, punctuation, word boundary) lasts its predicted length when the
-        presence logit says there is a pause, and vanishes otherwise."""
-        present = self.phone_tokens[tokens] | (presence > 0)
-        return torch.where(present, frames.clamp_min(1), torch.zeros_like(frames)) * mask
+    @staticmethod
+    def recorded(labels, state, predicted):
+        """Label controls [B, F, 4] for the decoder: where no tracker could tell whether a frame is voiced (unknown
+        state, voicing 0.5), the predicted pitch and voicing."""
+        unknown = ((state == UNKNOWN) & (labels[..., 1] == 0.5))[..., None]
+        return torch.cat((torch.where(unknown, predicted[..., :2], labels[..., :2]), labels[..., 2:]), -1)
 
-    def pause_floors(self, durations, tokens, lengths, mask, comma_pause, stop_pause):
+    def frequency(self, pitch):
+        return (self.config.pitch_reference_hz * pitch.float().exp()).clamp(25, self.config.f0_max)
+
+    def render(self, text, controls, style, seed=0, white=None):
+        """Whole utterances: text [B, F, C], controls [B, F, 4] -> wave [B, F * hop], and the decoder's features and source."""
+        g = self.decoder.generator
+        features = self.decoder.features(text, controls[..., :3], style)
+        source = g.excitation(self.frequency(controls[..., 0]), controls[..., 1], features, controls[..., 3], seed=seed, white=white)
+        return g.render(features, style, source), features, source
+
+    def durations(self, outputs, tokens, speed, comma_pause, stop_pause):
+        """Frames per token: every phone at least one, a pause where its logit says so, minimum pauses at punctuation."""
+        phone = self.phone_tokens[tokens]
+        frames = (outputs[..., 0].clamp(0, 5).expm1() / speed).round().long().maximum(phone.long())
+        frames = frames * (phone | (outputs[..., 1] > 0))
+        return self.pause_floors(frames, tokens, comma_pause, stop_pause)
+
+    def pause_floors(self, durations, tokens, comma_pause, stop_pause):
         """Minimum pauses (seconds) at punctuation inside the utterance. The
         teacher barely pauses at commas, and learners need the phrasing. A run of marks (``?!``, ``--``) shares
         one minimum, on its first mark; the marks before EOS get none: trailing silence is just latency. A dash
         gets one only where the model pauses there: the same mark joins words (``pimple-faced``)."""
+        mask = tokens != 0
         kind = self.pause_kind[tokens]
         kind = torch.where((tokens == SYMBOL_TO_ID["—"]) & (durations == 0), 0, kind) * mask
         marked = kind > 0
@@ -259,68 +237,56 @@ class Voca(nn.Module):
         deficit = (minimum - total).clamp_min(0).gather(1, slot)
         return durations + torch.where(first & ~final, deficit, 0).to(durations.dtype)
 
-    def voice_vowels(self, prosody, tokens, owner, frame_mask):
-        """The pitch tracker missed creaky vowels in the recordings, and the
-        voicing predictor learned to drop whole vowels (heard as a whispered
-        word). Frames of the inventory's always-voiced phones (in English, every
-        vowel; a language's choice, see scripts/build_inventory.py) are kept voiced."""
-        vowel = self.voiced_tokens[tokens].gather(1, owner) & frame_mask
-        return torch.cat((prosody[..., :1], torch.where(vowel, prosody[..., 1].clamp_min(4.0), prosody[..., 1])[..., None],
-                          prosody[..., 2:]), dim=-1)
+    @torch.inference_mode()
+    def prepare(self, tokens, owner, lexical, spelling, speakers, take=None, pitch_range=1.0, speed=1.0,
+                comma_pause=0.15, stop_pause=0.3):
+        """One sentence's reading (``take``: its seed; None, the central one) -> text, controls, style and durations.
+        ``pitch_range`` scales the pitch movement around the voiced mean."""
+        h, weights, style, condition = self.context(tokens, owner, lexical, spelling, speakers)
+        outputs, x = self.phones(h, weights, style, self.regional.sample(condition, take), tokens, owner)
+        durations = self.durations(outputs, tokens, speed, comma_pause, stop_pause)
+        n = int(durations.sum())
+        if n > self.config.max_frames:
+            raise UtteranceTooLong("utterance exceeds max_frames; split the input")
+        text, controls = self.frames(x, owner, durations, torch.arange(n, device=tokens.device)[None], style)
+        voice = controls[:, :, 1]
+        mean = (controls[:, :, 0] * voice).sum() / voice.sum().clamp_min(1e-5)
+        controls[:, :, 0] = (mean + (controls[:, :, 0] - mean) * pitch_range).clamp(*PITCH_LIMITS)
+        return text, controls, style, durations
 
-    def remove_pitch_spikes(self, prosody, tokens, owner):
-        """Replace isolated peaks above 9 semitones, or 3 within one always-voiced phone."""
-        p = prosody[..., 0]
-        left, mid, right = p[:, :-2], p[:, 1:-1], p[:, 2:]
-        vowel = self.voiced_tokens[tokens].gather(1, owner)[:, 1:-1]
-        inside = vowel & (owner[:, :-2] == owner[:, 2:])
-        limit = torch.where(inside, 3., 9.) * (math.log(2) / 12)
-        spike = (mid - left > limit) & (mid - right > limit)
-        correction = F.pad(torch.where(spike, (left + right) / 2 - mid, 0.), (1, 1))
-        return torch.cat(((p + correction[:, :p.shape[1]])[..., None], prosody[..., 1:]), dim=-1)
-
-    @staticmethod
-    def check_controls(speed, pitch_shift, pitch_range):
-        if not math.isfinite(speed) or not 0.25 <= speed <= 4 or not math.isfinite(pitch_shift) or not 0 <= pitch_range <= 3:
-            raise ValueError("speed must be between 0.25 and 4, pitch_shift finite and pitch_range between 0 and 3")
-
-    @staticmethod
-    def prosody_condition(prediction):
-        """What the decoder (and the source's voicing) is conditioned on when it is not teacher-forced.
-        Voicing is the probability, not a decision: where the predictor is unsure (voiced
-        consonants, vowel-fricative boundaries) the source crossfades harmonics and noise
-        instead of cutting the harmonics and raising the noise 30 dB within a frame."""
-        return torch.stack((prediction[..., 0].clamp(-2.0, 1.5), torch.sigmoid(prediction[..., 1]),
-                            prediction[..., 2].clamp(-4.5, 3.0)), dim=-1)
-
-    def frequency(self, log_f0):
-        c = self.config
-        return (c.pitch_reference_hz * torch.exp(log_f0.float())).clamp(25., c.f0_max)
-
-    @staticmethod
-    def widen_pitch(prosody, frame_mask, pitch_range):
-        """Scale the predicted pitch movement around each utterance's voiced mean.
-        Regression predicts a flatter contour than the recordings; values above 1
-        restore range (1.0 leaves the prediction untouched)."""
-        if isinstance(pitch_range, (int, float)) and pitch_range == 1.0:
-            return prosody
-        voiced = ((prosody[..., 1] > 0) & frame_mask).to(prosody.dtype)
-        mean = (prosody[..., 0] * voiced).sum(1, keepdim=True) / voiced.sum(1, keepdim=True).clamp_min(1)
-        pitch = prosody[..., 0] + (prosody[..., 0] - mean) * (pitch_range - 1)
-        return torch.cat((pitch[..., None], prosody[..., 1:]), dim=-1) * frame_mask[..., None]
-
-    @staticmethod
-    def pitch_wobble(shape, semitones, seed, device):
-        """Small random pitch movement for the oscillator only (log-F0 units).
-        Recorded pitch has cycle-to-cycle irregularity that a predicted contour
-        lacks; two thirds of the wobble is slow drift, one third frame-level."""
-        generator = torch.Generator().manual_seed(seed + 7919)
-        fast = torch.randn(shape, generator=generator)
-        slow = F.avg_pool1d(torch.randn(shape[0], 1, shape[1] + 16, generator=generator), 17, stride=1)[:, 0]
-        slow = slow / slow.std().clamp_min(1e-6)
-        return ((2 * slow + fast) / 5 ** 0.5 * semitones * math.log(2) / 12).to(device)
-
-
-def build_model(config):
-    from .styletts import StyleVoca
-    return StyleVoca(config)
+    @torch.inference_mode()
+    def chunks(self, text, controls, style, seed=0, first=16, chunk=64):
+        """PCM [1, samples] pieces of one utterance: ``first`` frames, then ``chunk`` at a time. The spectral head sees
+        up to 12 frames either side; the trunk runs with its own halo, including gain interpolation for the source.
+        The noise comes in fixed-size seeded blocks, so the audio does not depend on the chunk sizes."""
+        n = text.shape[1]
+        g = self.decoder.generator
+        hop = g.hop
+        generator = torch.Generator(device=text.device).manual_seed(seed)
+        white = text.new_empty(1, 1, 0)
+        source = text.new_empty(1, 0)
+        state = None
+        white_lo = src_lo = src_hi = out = 0
+        while out < n:
+            end = min(n, out + (first if out == 0 else chunk))
+            lo, hi = max(0, out - 24), min(n, end + 24)
+            a, b = max(0, lo - 18), min(n, hi + 18)
+            x = self.decoder.features(text[:, a:b], controls[:, a:b, :3], style)
+            if hi > src_hi:
+                while white_lo + white.size(-1) // hop < b:
+                    white = torch.cat((white, torch.randn(1, 1, 64 * hop, generator=generator, device=text.device)), 2)
+                segment = controls[:, a:b]
+                extra, state = g.excitation_chunk(self.frequency(segment[:, :, 0]), segment[:, :, 1], x, segment[:, :, 3],
+                                                  seed=seed, state=state, white=white[:, :, (a - white_lo) * hop:(b - white_lo) * hop],
+                                                  lo=src_hi - a, hi=hi - a)
+                source = torch.cat((source, extra), 1)
+                src_hi = hi
+            pcm = g.render(x[:, :, lo - a:hi - a], style, source[:, (lo - src_lo) * hop:(hi - src_lo) * hop])
+            yield pcm[:, (out - lo) * hop:(end - lo) * hop]
+            out = end
+            new_lo = max(0, out - 24)
+            source = source[:, (new_lo - src_lo) * hop:].contiguous()
+            src_lo = new_lo
+            new_white = max(0, new_lo - 18)
+            white = white[:, :, (new_white - white_lo) * hop:].contiguous()
+            white_lo = new_white
