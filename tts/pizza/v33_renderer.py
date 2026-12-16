@@ -107,11 +107,15 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--smoke-full", action="store_true", help="Run four smoke updates at production batch/crop size")
     args = parser.parse_args()
+    if args.smoke_full and not args.smoke:
+        parser.error("--smoke-full requires --smoke")
     device = torch.device(args.device)
     out = args.output
     out.mkdir(parents=True, exist_ok=True)
-    recon, total, size, window_size = (2, 4, 2, 64) if args.smoke else (12000, 28000, 16, 192)
+    recon, total = (2, 4) if args.smoke else (12000, 28000)
+    size, window_size = (2, 64) if args.smoke and not args.smoke_full else (16, 192)
     manifest_path = args.data.parent / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
     parent = torch.load(args.codec, map_location="cpu", weights_only=True)
@@ -146,6 +150,10 @@ def main():
         ):
             raise ValueError(f"Misaligned recording: {ident}")
         row["wave"] = wave
+    if args.smoke_full:
+        rows = [r for r in rows if window_size <= len(r["controls"]) <= 3000]
+        if not rows:
+            raise ValueError("Full-size smoke requires a clip of at least 192 frames")
     sampler = BucketSampler(
         [len(r["controls"]) for r in rows],
         [len(r["tokens"]) for r in rows],
@@ -203,6 +211,8 @@ def main():
         selected = [rows[i] for i in indices]
         b = batch(selected, device)
         length = min(window_size, min(len(r["controls"]) for r in selected))
+        if args.smoke_full and (len(selected), length) != (16, 192):
+            raise RuntimeError("Wrong smoke batch or crop size")
         frame, clean, state, real = crop(b, length, c.hop)
         lr, ramp = schedule(step, recon)
         optim.param_groups[0]["lr"] = lr
