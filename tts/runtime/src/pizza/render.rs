@@ -9,13 +9,13 @@ const GEN: &str = "render.decoder.generator";
 pub(super) fn render(
     w: &Weights,
     seq: &[[i64; 8]],
-    words: &[String],
+    bert: &[f32],
     speaker: usize,
     durations: &[usize],
     controls: &[f32],
     seed: u32,
 ) -> Vec<f32> {
-    let hidden = super::encode(w, "render", seq, words, speaker);
+    let hidden = super::encode(w, "render", seq, bert, speaker);
     let text = frame_text(w, seq, &hidden, durations);
     let trunk = features(w, speaker, &text, controls);
     let (a, b) = filters(w, &trunk);

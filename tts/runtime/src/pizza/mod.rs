@@ -165,6 +165,13 @@ impl PizzaVoice {
         {
             return Err("incomplete Pizza voice".into());
         }
+        for (key, width) in [("encoder.tiny.weight", 128), ("render.tiny.weight", 192)] {
+            if let Some(weight) = weights.tensors.get(key)
+                && weight.shape != [width, 128]
+            {
+                return Err(format!("invalid BERT projection {key}"));
+            }
+        }
         let frontend = tokenize::Frontend::new(m)?;
         let spec = serde_json::from_value(m["espeak"].clone()).map_err(|e| e.to_string())?;
         let espeak = crate::Espeak::new(spec, frontend.phones());
@@ -212,7 +219,7 @@ impl PizzaVoice {
         let samples = render::render(
             &self.weights,
             &input.seq,
-            &input.words,
+            features,
             speaker,
             &durations,
             &controls,

@@ -40,7 +40,7 @@ fn condition(w: &Weights, input: &Input, speaker: usize, features: &[f32]) -> Co
             f32::from(t[0] == 1),
         ]);
     }
-    let h = encoder::text(w, &input.seq, &input.words);
+    let h = encoder::text(w, &input.seq, &input.words, features);
     let mut tokens = w.normalized("codec.text", &h);
     let style = w.normalized("codec.style", &w.row("style.weight", speaker)[..16]);
     let bert = w.normalized("codec.bert", features);
