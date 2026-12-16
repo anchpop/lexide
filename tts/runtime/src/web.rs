@@ -128,12 +128,12 @@ impl WebPizzaVoice {
         ipa: Vec<String>,
         options_json: &str,
     ) -> Result<Vec<f32>, JsError> {
-        let grams = self
+        let options = serde_json::from_str(options_json)?;
+        Ok(self
             .0
-            .espeak
-            .grams(text, &ipa)
-            .map_err(|e| JsError::new(&e))?;
-        self.audio(&grams, options_json)
+            .speak_text(text, &ipa, &options)
+            .map_err(|e| JsError::new(&e))?
+            .samples)
     }
     pub fn warmup(&self) -> Result<(), JsError> {
         self.0.warmup().map_err(|e| JsError::new(&e))

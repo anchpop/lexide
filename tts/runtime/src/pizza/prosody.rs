@@ -209,12 +209,12 @@ fn correct(w: &Weights, seq: &[[i64; 8]], speaker: usize, dur: &[usize], control
 pub(super) fn infer(
     w: &Weights,
     input: &Input,
+    features: &[f32],
     speaker: usize,
     limit: usize,
 ) -> Result<(Vec<usize>, Vec<f32>), String> {
-    let features = super::bert::features(w, input);
-    let c = condition(w, input, speaker, &features);
-    let z = predict(w, &c, &features);
+    let c = condition(w, input, speaker, features);
+    let z = predict(w, &c, features);
     let grid = decode(w, c, &z);
     let (durations, mut controls) = unwarp(w, &input.seq, &grid, limit)?;
     correct(w, &input.seq, speaker, &durations, &mut controls);
