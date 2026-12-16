@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 import hashlib
 import heapq
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -14,7 +15,19 @@ from scipy.special import log_softmax, softmax
 from scipy.stats import binomtest
 
 
-def examples(path):
+def tokenizer(language, strict):
+    """Only the CLI selects a voice. pizza.text binds the inventory on import."""
+    if strict:
+        return None
+    os.environ['PIZZA_LANGUAGE'] = language
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from pizza import text
+    if text.LANGUAGE != language:
+        raise ValueError('Run each language in a separate process')
+    return text.tokenize
+
+
+def examples(path, recover=None):
     """Group duplicates, case variants and punctuation variants in the same split."""
     seen = set()
     with path.open(encoding='utf-8') as source:
@@ -30,20 +43,33 @@ def examples(path):
                     continue
                 groups = gram['phonemes'].split(' # ')
                 if len(groups) != len(gram['words']):
-                    break  # never guess which group goes with which spelling
+                    # A clitic, elision or punctuation may occupy its own Yap
+                    # spelling without having a phone group of its own. Retry
+                    # via Pizza, but never guess or line up by partial matches.
+                    if recover is None:
+                        words = []
+                        break
+                    try:
+                        canonical = recover(obj['grams'])
+                    except (KeyError, ValueError, IndexError):
+                        words = []
+                        break
+                    words = list(canonical.words)
+                    phones = [p for g in obj['grams'] if g['phonemes']
+                              for p in g['phonemes'].split(' # ')]
+                    break
                 words.extend(w.lower() for w in gram['words'])
                 phones.extend(groups)
-            else:
-                if words:
-                    key = ' '.join(words).encode()
-                    bucket = hashlib.blake2b(key, digest_size=8).digest()[0] % 5
-                    split = 'test' if bucket == 0 else 'dev' if bucket == 1 else 'train'
-                    yield text, split, words, phones
+            if words and all(words) and len(words) == len(phones):
+                key = ' '.join(words).encode()
+                bucket = hashlib.blake2b(key, digest_size=8).digest()[0] % 5
+                split = 'test' if bucket == 0 else 'dev' if bucket == 1 else 'train'
+                yield text, split, words, phones
 
 
-def mine(corpus, inventory, cap):
+def mine(corpus, inventory, cap, recover=None):
     counts = defaultdict(Counter)
-    for _, split, words, labels in examples(corpus):
+    for _, split, words, labels in examples(corpus, recover):
         if split == 'train':
             for word, label in zip(words, labels):
                 counts[word][label] += 1
@@ -58,7 +84,7 @@ def mine(corpus, inventory, cap):
     # Bound compute without preferentially sampling disagreements, any particular
     # pronunciation, or the start of an alphabetically sorted corpus.
     selected = defaultdict(list)
-    for text, split, words, labels in examples(corpus):
+    for text, split, words, labels in examples(corpus, recover):
         hits = candidates.intersection(words)
         if hits:
             rank = int.from_bytes(hashlib.blake2b(text.encode(), digest_size=8).digest(), 'big')
@@ -221,6 +247,7 @@ def main():
     parser.add_argument('--language', required=True)
     parser.add_argument('--corpus', type=Path, required=True, help='Yap tts_sentences.jsonl')
     parser.add_argument('--out', type=Path, required=True, help='Heads JSON for the runtime')
+    parser.add_argument('--strict', action='store_true', help='Reproduce v32 raw-count-only alignment')
     parser.add_argument('--cap', type=int, default=800, help='Sentence cap per spelling')
     parser.add_argument('--budget', type=int, default=150000, help='Maximum parameters')
     parser.add_argument('--frontend', nargs=argparse.REMAINDER, required=True,
@@ -232,7 +259,7 @@ def main():
     inventory = json.loads(path.read_text(encoding='utf-8'))
     if inventory['language'] != args.language:
         parser.error('Inventory language mismatch')
-    rows = mine(args.corpus, set(inventory['phones']), args.cap)
+    rows = mine(args.corpus, set(inventory['phones']), args.cap, tokenizer(args.language, args.strict))
     samples, stats = extract(rows, args.frontend, args.language) if rows else ({}, {})
     publish(samples, stats, args.language, args.out, args.budget)
 

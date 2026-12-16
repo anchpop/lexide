@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from train_heteronyms import examples
+from train_heteronyms import examples, tokenizer
 
 
 def replay(rows, command, model):
@@ -48,12 +48,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--corpus', type=Path, required=True)
     parser.add_argument('--heads', type=Path, required=True, help='Expected model for coverage reporting')
+    parser.add_argument('--strict', action='store_true', help='Reproduce v32 raw-count-only alignment')
     parser.add_argument('--workers', type=int, default=1)
     parser.add_argument('--frontend', nargs=argparse.REMAINDER, required=True,
                         help='Command with heads installed, either embedded or as its final argument')
     args = parser.parse_args()
     model = json.loads(args.heads.read_text(encoding='utf-8'))
-    test = [(text, words, labels) for text, split, words, labels in examples(args.corpus)
+    recover = tokenizer(model['language'], args.strict)
+    test = [(text, words, labels) for text, split, words, labels in examples(args.corpus, recover)
             if split == 'test']
     stats = defaultdict(Counter)
     with ThreadPoolExecutor(max_workers=args.workers) as pool:

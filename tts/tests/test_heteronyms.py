@@ -1,5 +1,8 @@
 """Exercise the trainer without eSpeak, a voice download or paid compute."""
 import json
+import os
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 import unittest
@@ -25,6 +28,25 @@ class HeteronymTests(unittest.TestCase):
             first, second = examples(path)
             self.assertEqual(first[1:], second[1:])
             self.assertEqual(first[2:], (['ab', 'cd'], ['a', 'b']))
+
+    def test_canonical_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'clitic.jsonl'
+            # Run in a fresh interpreter: pizza.text binds the voice at import.
+            def row(words, phones):
+                gram = dict(words=words, phonemes=phones, count=0, pos=['X'] * len(words))
+                return json.dumps(dict(text=' '.join(words), grams=[gram])) + '\n'
+            path.write_text(row(['do', "n't", 'read'], 'd ˈoʊ n t # ɹ ˈiː d')
+                            + row(['a', 'b', 'c'], 'æ # b')
+                            + row(['bad', "'s"], 'not_in_inventory'))
+            self.assertEqual(list(examples(path)), [])
+            output = subprocess.check_output([sys.executable, '-c',
+                'from scripts.train_heteronyms import examples, tokenizer; '
+                'import sys,json,pathlib; print(json.dumps(list(examples('
+                'pathlib.Path(sys.argv[1]), tokenizer("eng", False)))))', str(path)],
+                cwd=Path(__file__).resolve().parents[1], env={**os.environ, 'PIZZA_LANGUAGE': 'fra'})
+            recovered, = json.loads(output)
+            self.assertEqual(recovered[2:], [["don't", 'read'], ['d ˈoʊ n t', 'ɹ ˈiː d']])
 
     def test_winner(self):
         head, report = train(list(contrast()))
