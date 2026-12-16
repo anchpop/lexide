@@ -183,7 +183,7 @@ impl PizzaVoice {
             vec![]
         };
         Ok(
-            serde_json::json!({"grams":grams,"corrected":corrected,"words":input.words,"features":rows}),
+            serde_json::json!({"language":self.weights.manifest["frontend"]["language"],"grams":grams,"corrected":corrected,"words":input.words,"features":rows}),
         )
     }
 }
