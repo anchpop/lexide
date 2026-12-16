@@ -2,7 +2,7 @@
 
 ## Pizza v32 — English inference
 
-The [live demo](https://anchpop.github.io/lexide/pizza/) runs six English voices in the browser. The [Rust runtime](runtime/src/pizza/mod.rs) loads one FP32 SafeTensors bundle shared by all six voices. The demo uses eSpeak NG for phonemization. Different frontends can produce different pronunciations even when the model weights match.
+The [live demo](https://anchpop.github.io/lexide/pizza/) uses Achernar in English. The [Rust runtime](runtime/src/pizza/mod.rs) loads one SafeTensors bundle shared by all six supported voices. The browser downloads 8-bit weights and expands them to FP32 on load. The demo uses eSpeak NG for phonemization. Different frontends can produce different pronunciations even when the model weights match.
 
 BERT-Tiny and the phonetic encoder condition a deterministic predictor (v29d) that selects 32 latent values per word. The v29a decoder expands these into durations and frame controls. A learned v32 residual adjusts energy and voicing without changing timing, pitch or jitter. The v20 renderer produces mono 24 kHz audio. Inference does not need a reference recording or the VAE training encoder.
 

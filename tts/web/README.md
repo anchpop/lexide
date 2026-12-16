@@ -41,9 +41,9 @@ All voices take `onProgress` at load time. The older **non-English** models take
 
 ### Hosting
 
-Serve the files from `dist/` and the model from `voices/<sha256>.safetensors` beside them. The English hash is pinned in `src/catalog.ts`. The [published voices directory](https://github.com/anchpop/lexide/tree/gh-pages/pizza/v32/voices) includes the BERT-Tiny notice and Apache 2.0 license; distribute both with the bundle. Legacy `.voca` files also default to `voices/`; `LEXIDE_LEGACY_VOICES` at build time changes their base URL.
+Serve the files from `dist/` and the model from `voices/<sha256>.safetensors` beside them. The English hash is pinned in `src/catalog.ts`. The [published voices directory](https://github.com/anchpop/lexide/tree/gh-pages/pizza/v32-int8/voices) includes the BERT-Tiny notice and Apache 2.0 license; distribute both with the bundle. Legacy `.voca` files also default to `voices/`; `LEXIDE_LEGACY_VOICES` at build time changes their base URL.
 
-On GitHub Pages, publish the model and notices on `gh-pages` under `pizza/v32/voices/` **before** pushing the matching source to `main`. The web-demo workflow verifies the bundle hash and publishes the package under `pizza/v32/`. It preserves `pizza/lexide-speech/` for cached older pages.
+On GitHub Pages, publish the model and notices on `gh-pages` under `pizza/v32-int8/voices/` **before** pushing the matching source to `main`. The web-demo workflow verifies the bundle hash and publishes the package under `pizza/v32-int8/`. It preserves `pizza/v32/` and `pizza/lexide-speech/` for cached older pages.
 
 ## Build and test
 
