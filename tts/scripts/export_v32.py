@@ -77,10 +77,28 @@ def merge(weights, manifest, renderer):
         manifest[key] = value
 
 
-def write(path, weights, manifest):
+def quantize(weights):
+    # Symmetric signed blocks, contiguous in storage order. Leave small tensors,
+    # biases and normalization parameters untouched.
+    result = {}
+    for name, tensor in weights.items():
+        if tensor.ndim < 2 or tensor.numel() < 4096 or tensor.numel() % 64:
+            result[name] = tensor
+            continue
+        blocks = tensor.reshape(-1, 64)
+        scale = blocks.abs().amax(dim=1) / 127
+        scale[scale == 0] = 1
+        result[name + '.scale64'] = scale
+        result[name] = (blocks / scale[:, None]).round().clamp(-127, 127).to(torch.int8).view_as(tensor)
+    return result
+
+
+def write(path, weights, manifest, int8=False):
     for name, tensor in weights.items():
         if tensor.dtype != torch.float32 or not torch.isfinite(tensor).all():
             raise ValueError(f'Invalid f32 weights: {name}')
+    if int8:
+        weights = quantize(weights)
     meta = {'manifest': json.dumps(manifest, ensure_ascii=False, separators=(',', ':'))}
     with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         temp = Path(tmp.name)
@@ -105,6 +123,7 @@ def main():
     p.add_argument('--renderer', type=Path, help='Omit for a prosody-only diagnostic bundle')
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--parity', type=Path, help='Optional JSON; requires reference models and validation data')
+    p.add_argument('--int8', action='store_true', help='Store large weights as signed int8 blocks')
     args = p.parse_args()
     root = args.research.resolve()
     os.environ['VOCA_LANGUAGE'] = 'eng'
@@ -119,7 +138,7 @@ def main():
     if args.parity:
         from parity_v32 import fixtures
         fixtures(root, files, args.parity)
-    write(args.out, weights, manifest)
+    write(args.out, weights, manifest, args.int8)
 
 
 if __name__ == '__main__':

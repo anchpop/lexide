@@ -30,7 +30,7 @@ struct Weights {
     tensors: HashMap<String, Weight>,
 }
 impl Weights {
-    /// Safetensors subset emitted by the Pizza exporter (little-endian F32).
+    /// Safetensors subset emitted by the Pizza exporter (little-endian F32 or block I8).
     fn load(bytes: &[u8]) -> Result<Self, String> {
         #[derive(Deserialize)]
         struct Header {
@@ -50,7 +50,7 @@ impl Weights {
         let manifest =
             serde_json::from_str(meta["manifest"].as_str().ok_or("missing Pizza manifest")?)
                 .map_err(|e| e.to_string())?;
-        let mut tensors = HashMap::new();
+        let mut tensors = HashMap::<String, Weight>::new();
         let mut ranges = Vec::new();
         for (name, item) in headers {
             let Header {
@@ -59,23 +59,52 @@ impl Weights {
                 data_offsets: [start, end],
             } = serde_json::from_value(item).map_err(|e| e.to_string())?;
             let slice = data.get(start..end).ok_or("invalid tensor extent")?;
-            if dtype != "F32"
-                || shape.iter().copied().try_fold(4usize, usize::checked_mul) != Some(slice.len())
-            {
+            let width = match dtype.as_str() {
+                "F32" => 4usize,
+                "I8" => 1,
+                _ => return Err(format!("unsupported dtype for {name}")),
+            };
+            if shape.iter().copied().try_fold(width, usize::checked_mul) != Some(slice.len()) {
                 return Err(format!("invalid tensor {name}"));
             }
-            ranges.push((start, end, name, shape));
+            ranges.push((start, end, name, shape, width));
         }
         ranges.sort_unstable();
         let mut at = 0;
-        for (start, end, name, shape) in ranges {
+        for &(start, end, ..) in &ranges {
             if start != at {
                 return Err("invalid tensor layout".into());
             }
-            let data = data[start..end]
-                .chunks_exact(4)
-                .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
-                .collect();
+            at = end;
+        }
+        if at != data.len() {
+            return Err("unexpected data after tensors".into());
+        }
+        // Load scales before their associated I8 tensors, regardless of file order.
+        ranges.sort_unstable_by_key(|r| std::cmp::Reverse(r.4));
+        for (start, end, name, shape, width) in ranges {
+            let bytes = &data[start..end];
+            let data = if width == 4 {
+                bytes
+                    .chunks_exact(4)
+                    .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+                    .collect()
+            } else {
+                let scale = tensors
+                    .remove(&format!("{name}.scale64"))
+                    .ok_or_else(|| format!("missing scale for {name}"))?;
+                if bytes.len() % 64 != 0
+                    || scale.shape != [bytes.len() / 64]
+                    || scale.data.iter().any(|s| !s.is_finite() || *s <= 0.)
+                {
+                    return Err(format!("invalid scale for {name}"));
+                }
+                let mut values = Vec::with_capacity(bytes.len());
+                for (block, factor) in bytes.chunks_exact(64).zip(scale.data) {
+                    values.extend(block.iter().map(|&v| (v as i8) as f32 * factor));
+                }
+                values
+            };
             tensors.insert(
                 name,
                 Weight {
@@ -84,10 +113,6 @@ impl Weights {
                     packed: OnceLock::new(),
                 },
             );
-            at = end;
-        }
-        if at != data.len() {
-            return Err("unexpected data after tensors".into());
         }
         Ok(Self { manifest, tensors })
     }
@@ -197,6 +222,30 @@ impl PizzaVoice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_blocks() {
+        let header = serde_json::json!({
+            "__metadata__": {"manifest":"{}"},
+            "w": {"dtype":"I8", "shape":[2,64], "data_offsets":[0,128]},
+            "w.scale64": {"dtype":"F32", "shape":[2], "data_offsets":[128,136]},
+        })
+        .to_string();
+        let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+        bytes.extend_from_slice(header.as_bytes());
+        bytes.extend_from_slice(&[255; 64]);
+        bytes.extend_from_slice(&[127; 64]);
+        bytes.extend_from_slice(&0.5f32.to_le_bytes());
+        bytes.extend_from_slice(&2f32.to_le_bytes());
+        let w = Weights::load(&bytes).unwrap();
+        assert_eq!(w.tensors.len(), 1);
+        assert_eq!(w.shape("w"), [2, 64]);
+        assert_eq!(w.get("w")[..64], [-0.5; 64]);
+        assert_eq!(w.get("w")[64..], [254.; 64]);
+        bytes.truncate(bytes.len() - 4);
+        bytes.extend_from_slice(&f32::NAN.to_le_bytes());
+        assert!(Weights::load(&bytes).is_err());
+    }
 
     #[test]
     fn reject_bad_bundles() {

@@ -50,3 +50,9 @@ cargo run --manifest-path runtime/Cargo.toml --release --example pizza -- \
 ```
 
 `lexide_tts::pizza::PizzaVoice::load` takes the verified exported model bytes. The Rust and WebAssembly `PizzaVoice` implementations share the same inference path. `speaker` selects one of the six trained English speakers, and `seed` changes only renderer excitation. Split long text before inference (limits: 512 phone/boundary tokens, 512 WordPieces including special tokens, 3000 acoustic frames). There is no legacy sampling, forced comma pause, vowel override or ending repair.
+
+### Optional 8-bit download
+
+Add `--int8` to the complete `export_v32.py` invocation above and change `--out` to `$OUT/pizza-v32-int8.safetensors`. The selected checkpoints produce 21,234,040 bytes, SHA-256 `a0059b9cd0c71910f4101df222dfade78fb7bdac9a2f38d140f4c89180ff45c2` (595 entries including 142 scales). Use the same `PizzaVoice::load` and `speak` API. Keep the original F32 export for the strict reference parity tests; `--parity` produces **unquantized** Python references even with `--int8`.
+
+Contiguous tensors of rank ≥2 with ≥4096 elements divisible by 64 are stored as `I8` in their original shape. Each consecutive group of 64 values has one positive F32 multiplier in the flat sibling tensor `<name>.scale64`: absolute maximum divided by 127 (1 for a zero block). Divide by that multiplier and round to nearest, ties to even. Other tensors stay F32. The loader expands weights once before inference. This reduces transfer and disk cache size, not the steady-state compute precision or working set.
