@@ -34,7 +34,8 @@ class Fresh(unittest.TestCase):
             stale = root / "eng_sentences.jsonl"
             stale.write_text(json.dumps(example("read", "ɹ ˈiː d")))
             (root / "validation.jsonl").write_text(json.dumps(dict(text="LIVE!")))
-            args = argparse.Namespace(labels=root, yap=path, tiny=root, smoke=False)
+            (root / "annotations.json").write_text(json.dumps(dict(complete=True)))
+            args = argparse.Namespace(labels=root, yap=path, tiny=root, smoke=False, legacy_unfiltered=True)
             with patch.object(v33_run, "python") as calls, patch.object(v33_run, "record_sources"):
                 v33_run.prepare(args, data)
             invocation = calls.call_args_list[0].args

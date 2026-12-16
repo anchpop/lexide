@@ -29,11 +29,26 @@ def python(*args):
     invoke(sys.executable, "-u", *args)
 
 
+def check_selection(labels, legacy):
+    metadata = json.loads((labels / "annotations.json").read_text())
+    if not metadata.get("complete"):
+        raise ValueError("incomplete labels")
+    report = metadata.get("filter")
+    if not report or report["settings"]["profile"] not in ("recall", "balanced"):
+        if not legacy:
+            raise ValueError("run pizza.filter_data first, or explicitly select --legacy-unfiltered for reproduction")
+    elif legacy:
+        raise ValueError("--legacy-unfiltered requires original labels, not a filtered view")
+    if report and report["train_sha256"] != digest(labels / "train.jsonl"):
+        raise ValueError("training selection changed after filtering")
+
+
 def prepare(args, data):
     if not (args.labels and args.yap and args.tiny):
         raise ValueError("preparation requires --labels, --yap and --tiny")
     if (data / "manifest.json").exists():
         raise FileExistsError("prepared dataset already exists; use a fresh root to rebuild")
+    check_selection(args.labels, args.legacy_unfiltered)
     (data / "tiny").mkdir(exist_ok=True, parents=True)
     for f in ("config.json", "vocab.txt", "model.safetensors"):
         shutil.copyfile(args.tiny / f, data / "tiny" / f)
@@ -49,6 +64,8 @@ def record_sources(data, yap, validation):
     path = data / "manifest.json"
     manifest = json.loads(path.read_text())
     manifest.update(yap_sha256=digest(yap), validation_sha256=digest(validation), text_sha256=digest(data / "text.pkl"))
+    manifest["train_sha256"] = digest(validation.parent / "train.jsonl")
+    manifest["filter"] = json.loads((validation.parent / "annotations.json").read_text()).get("filter")
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(manifest, indent=2))
     tmp.replace(path)
@@ -71,6 +88,8 @@ def train(args, data, out):
         raise ValueError("stale text cache; rebuild using a fresh root")
     if args.labels and not args.smoke and digest(args.labels / "validation.jsonl") != signed["validation_sha256"]:
         raise ValueError("stale validation split")
+    if args.labels and signed.get("train_sha256") and digest(args.labels / "train.jsonl") != signed["train_sha256"]:
+        raise ValueError("different training selection; use a fresh root")
     out.mkdir(parents=True, exist_ok=True)
     common = ["--device", args.device]
     if args.smoke:
@@ -197,6 +216,7 @@ def main():
         p.add_argument("--" + name, type=Path)
     p.add_argument("--device", default="cuda")
     p.add_argument("--smoke", action="store_true")
+    p.add_argument("--legacy-unfiltered", action="store_true", help="prepare from legacy labels without local filtering")
     p.add_argument("--through", choices=["prepare", "encoder", *SCHEDULE, "renderer", "public"], default="renderer")
     args = p.parse_args()
     if LANGUAGE != "eng":

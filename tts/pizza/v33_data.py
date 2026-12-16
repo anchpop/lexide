@@ -42,8 +42,9 @@ def prepare(labels, out, limit):
         if limit:
             # A small, independently runnable slice for testing the entire pipeline.
             ds = Dataset.__new__(Dataset)
-            ds.config, ds.labels = c, labels
-            ds.root = labels / json.loads((labels / "annotations.json").read_text())["acoustic_root"]
+            meta = json.loads((labels / "annotations.json").read_text())
+            ds.config, ds.labels = c, labels / meta.get("label_root", ".")
+            ds.root = labels / meta["acoustic_root"]
             with manifest.open() as f:
                 ds.rows = [json.loads(next(f)) for _ in range(limit)]
             ds.fingerprint = "smoke"

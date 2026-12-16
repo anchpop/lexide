@@ -47,6 +47,7 @@ class Dataset:
             raise ValueError("annotation run is incomplete")
         self.annotation = metadata["fingerprint"]
         self.root = self.labels / metadata["acoustic_root"]   # relative to the manifest
+        self.labels = self.labels / metadata.get("label_root", ".")
         # Physical LF-delimited records: Unicode separators inside text are data.
         self.rows = [json.loads(line) for line in self.manifest.read_text(encoding="utf-8").split("\n") if line.strip()]
         self.config = config
