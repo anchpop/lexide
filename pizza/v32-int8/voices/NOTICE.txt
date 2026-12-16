@@ -1,0 +1,11 @@
+Pizza v32 — English
+
+This bundle incorporates weights and vocabulary from Google's BERT-Tiny
+(bert_uncased_L-2_H-128_A-2), licensed under Apache License 2.0.
+https://huggingface.co/google/bert_uncased_L-2_H-128_A-2/tree/30b0a37ccaaa32f332884b96992754e246e48c5f
+
+Selected inference tensors and the vocabulary have been repackaged as
+part of the Pizza speech model. See LICENSE-BERT.txt for the license
+applicable to the BERT components.
+
+The 8-bit distribution uses block quantization for eligible weights.
