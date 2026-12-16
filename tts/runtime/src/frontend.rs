@@ -81,11 +81,25 @@ pub fn words(s: &str) -> impl Iterator<Item = &str> {
 }
 
 struct Spoken {
+    name: String,
     pos: i64,
     after: Vec<String>,
 }
 
+/// Spoken word occurrences, not vocabulary entries. An empty name means
+/// written words could not be matched to the gram's phone groups.
+#[derive(Default)]
+pub(crate) struct Alignment {
+    pub names: Vec<String>,
+    pub owner: Vec<i64>,
+}
+
 impl Tokenizer {
+    pub(crate) fn mark(&self, id: i64) -> Option<&str> {
+        let symbol = self.spec.symbol_table.get(id as usize)?;
+        self.is_mark(symbol).then_some(symbol)
+    }
+
     pub fn new(spec: Spec, columns: &[String], hints: bool) -> Result<Tokenizer, String> {
         if spec.version != 4 {
             return Err(format!("unsupported tokenizer version {}", spec.version));
@@ -185,12 +199,16 @@ impl Tokenizer {
                         .any(|c| word.to_lowercase().starts_with(c.as_str()))
                     || (attach && self.spec.attached_tags.contains(tag)))
             {
+                let prev = spoken.last_mut().unwrap();
+                prev.name.push_str(join.unwrap_or_default());
+                prev.name.push_str(&word.to_lowercase());
                 if join == Some("") {
-                    spoken.last_mut().unwrap().pos = tag_id;
+                    prev.pos = tag_id;
                 }
                 join = None;
             } else {
                 spoken.push(Spoken {
+                    name: word.to_lowercase(),
                     pos: tag_id,
                     after: vec![],
                 });
@@ -237,6 +255,21 @@ impl Tokenizer {
     }
 
     pub fn tokenize(&self, grams: &[Gram]) -> Result<Tokens, String> {
+        self.tokenize_inner(grams, None)
+    }
+
+    pub(crate) fn aligned(&self, grams: &[Gram]) -> Result<(Tokens, Alignment), String> {
+        let mut alignment = Alignment::default();
+        let tokens = self.tokenize_inner(grams, Some(&mut alignment))?;
+        alignment.owner.resize(tokens.ids.len(), -1);
+        Ok((tokens, alignment))
+    }
+
+    fn tokenize_inner(
+        &self,
+        grams: &[Gram],
+        mut alignment: Option<&mut Alignment>,
+    ) -> Result<Tokens, String> {
         let mut t = Tokens {
             ids: vec![],
             lexical: vec![],
@@ -281,6 +314,18 @@ impl Tokenizer {
                 } else {
                     0
                 };
+                if let Some(a) = alignment.as_deref_mut() {
+                    let name = if matched {
+                        spoken[i].name.clone()
+                    } else if groups.len() == 1 {
+                        spoken.iter().map(|s| s.name.as_str()).collect()
+                    } else {
+                        String::new()
+                    };
+                    a.names.push(name);
+                    // Everything since the last group (including BOS) is a boundary.
+                    a.owner.resize(t.ids.len(), -1);
+                }
                 let mut start = 0;
                 for token in group.split(' ') {
                     if token == self.spec.phrase {
@@ -316,6 +361,12 @@ impl Tokenizer {
                         },
                     )?;
                     start = 0;
+                }
+                if let Some(a) = alignment.as_deref_mut() {
+                    if a.owner.len() == t.ids.len() {
+                        return Err("word group without phones".into());
+                    }
+                    a.owner.resize(t.ids.len(), a.names.len() as i64 - 1);
                 }
             }
             for mark in spoken.last().map_or(&[][..], |s| &s.after) {
