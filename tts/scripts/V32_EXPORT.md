@@ -29,3 +29,24 @@ PYTHONPATH="$R/lexide-v20" VOCA_LANGUAGE=eng python scripts/export_pizza_rendere
 PIZZA_RENDER_DIR="$OUT" cargo test --manifest-path runtime/Cargo.toml --release \
     --lib renderer_parity -- --ignored --nocapture
 ```
+
+### Rust inference and verification
+
+From `tts/`, after **both** exports above, run all Pizza tests, including those requiring the external weights and fixtures:
+
+```sh
+export PIZZA_WEIGHTS="$OUT/pizza-v32.safetensors" PIZZA_PARITY="$OUT/parity.json" PIZZA_RENDER_DIR="$OUT"
+cargo test --manifest-path runtime/Cargo.toml --release --lib pizza:: -- --include-ignored --nocapture
+```
+
+Use absolute paths: Cargo runs the tests in `runtime/`. The tests compare tokenizer alignment, BERT states, word latents, integer durations, pre/post-correction controls on all 21 examples, renderer intermediates on one example, and the complete original-grams-to-PCM path on that example. Normal `cargo test --lib` skips the artifact-dependent checks.
+
+For a free-text native smoke test with `espeak-ng` on PATH (mono little-endian float32, 24 kHz):
+
+```sh
+cargo run --manifest-path runtime/Cargo.toml --release --example pizza -- \
+    "$PIZZA_WEIGHTS" achernar 'Would you mind opening the window before you leave?' \
+    | ffplay -f f32le -ar 24000 -ac 1 -
+```
+
+`lexide_tts::pizza::PizzaVoice::load` takes the verified exported model bytes. The Rust and WebAssembly `PizzaVoice` implementations share the same inference path. `speaker` selects one of the six trained English speakers, and `seed` changes only renderer excitation. Split long text before inference (limits: 512 phone/boundary tokens, 512 WordPieces including special tokens, 3000 acoustic frames). There is no legacy sampling, forced comma pause, vowel override or ending repair.

@@ -1,0 +1,46 @@
+//! With espeak-ng on PATH: cargo run --release --example pizza -- \
+//!   voice.safetensors achernar 'Hello there!' | ffplay -f f32le -ar 24000 -ac 1 -
+use lexide_tts::pizza::{PizzaOptions, PizzaVoice};
+use std::{io::Write, process::Command};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let file = args.next().ok_or("expected voice file")?;
+    let speaker = args.next().ok_or("expected speaker")?;
+    let text = args.next().ok_or("expected text")?;
+    let voice = PizzaVoice::load(&std::fs::read(file)?)?;
+    let mut ipa = Vec::new();
+    for chunk in voice.espeak.chunks(&text) {
+        let output = Command::new("espeak-ng")
+            .args([
+                "-v",
+                &voice.espeak.spec.voice,
+                "-q",
+                "--ipa",
+                "--sep=_",
+                "--",
+                &chunk,
+            ])
+            .output()?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
+        }
+        ipa.push(String::from_utf8(output.stdout)?);
+    }
+    let grams = voice.espeak.grams(&text, &ipa)?;
+    let start = std::time::Instant::now();
+    let audio = voice.speak(
+        &grams,
+        &PizzaOptions {
+            speaker: Some(speaker),
+            ..Default::default()
+        },
+    )?;
+    eprintln!("{} samples in {:?}", audio.samples.len(), start.elapsed());
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    for sample in audio.samples {
+        out.write_all(&sample.to_le_bytes())?;
+    }
+    out.flush()?;
+    Ok(())
+}

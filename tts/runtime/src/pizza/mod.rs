@@ -1,0 +1,233 @@
+//! Pizza v32. A single utterance per call, with no implicit padding,
+//! phoneme overrides, delivery samples or post-hoc prosody repair.
+mod bert;
+mod encoder;
+mod nn;
+mod prosody;
+mod render;
+mod tokenize;
+use encoder::encode;
+use serde::Deserialize;
+use serde_json::Value;
+use std::{collections::HashMap, sync::OnceLock};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Input {
+    seq: Vec<[i64; 8]>,
+    words: Vec<String>,
+    piece_ids: Vec<usize>,
+    piece_owners: Vec<i64>,
+}
+
+struct Weight {
+    shape: Vec<usize>,
+    data: Vec<f32>,
+    packed: OnceLock<Vec<f32>>,
+}
+struct Weights {
+    manifest: Value,
+    tensors: HashMap<String, Weight>,
+}
+impl Weights {
+    /// Safetensors subset emitted by the Pizza exporter (little-endian F32).
+    fn load(bytes: &[u8]) -> Result<Self, String> {
+        #[derive(Deserialize)]
+        struct Header {
+            dtype: String,
+            shape: Vec<usize>,
+            data_offsets: [usize; 2],
+        }
+        let (size, rest) = bytes.split_at_checked(8).ok_or("missing tensor header")?;
+        let size = usize::try_from(u64::from_le_bytes(size.try_into().unwrap()))
+            .map_err(|_| "header too large")?;
+        let (json, data) = rest
+            .split_at_checked(size)
+            .ok_or("truncated tensor header")?;
+        let mut headers: HashMap<String, Value> =
+            serde_json::from_slice(json).map_err(|e| e.to_string())?;
+        let meta = headers.remove("__metadata__").ok_or("missing metadata")?;
+        let manifest =
+            serde_json::from_str(meta["manifest"].as_str().ok_or("missing Pizza manifest")?)
+                .map_err(|e| e.to_string())?;
+        let mut tensors = HashMap::new();
+        let mut ranges = Vec::new();
+        for (name, item) in headers {
+            let Header {
+                dtype,
+                shape,
+                data_offsets: [start, end],
+            } = serde_json::from_value(item).map_err(|e| e.to_string())?;
+            let slice = data.get(start..end).ok_or("invalid tensor extent")?;
+            if dtype != "F32"
+                || shape.iter().copied().try_fold(4usize, usize::checked_mul) != Some(slice.len())
+            {
+                return Err(format!("invalid tensor {name}"));
+            }
+            ranges.push((start, end, name, shape));
+        }
+        ranges.sort_unstable();
+        let mut at = 0;
+        for (start, end, name, shape) in ranges {
+            if start != at {
+                return Err("invalid tensor layout".into());
+            }
+            let data = data[start..end]
+                .chunks_exact(4)
+                .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+                .collect();
+            tensors.insert(
+                name,
+                Weight {
+                    data,
+                    shape,
+                    packed: OnceLock::new(),
+                },
+            );
+            at = end;
+        }
+        if at != data.len() {
+            return Err("unexpected data after tensors".into());
+        }
+        Ok(Self { manifest, tensors })
+    }
+    fn get(&self, name: &str) -> &[f32] {
+        &self.tensors[name].data
+    }
+    fn shape(&self, name: &str) -> &[usize] {
+        &self.tensors[name].shape
+    }
+}
+
+/// English Pizza v32 weights, tokenizers and deterministic performance model.
+pub struct PizzaVoice {
+    pub sample_rate: u32,
+    pub speakers: Vec<String>,
+    pub espeak: crate::Espeak,
+    frontend: tokenize::Frontend,
+    weights: Weights,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PizzaOptions {
+    pub speaker: Option<String>,
+    /// Excitation only; performance is deterministic.
+    pub seed: u32,
+}
+
+impl PizzaVoice {
+    pub fn load(bundle: &[u8]) -> Result<Self, String> {
+        let weights = Weights::load(bundle)?;
+        let m = &weights.manifest;
+        if m["frontend"]["language"] != "eng"
+            || m["sampleRate"] != 24000
+            || m["hop"] != 256
+            || m["maxTokens"] != 512
+            || m["maxFrames"] != 3000
+            || m["bertVocab"].as_array().map(Vec::len) != Some(30522)
+        {
+            return Err("unsupported Pizza voice".into());
+        }
+        let speakers: Vec<String> =
+            serde_json::from_value(m["speakers"].clone()).map_err(|e| e.to_string())?;
+        if speakers.len() != 6
+            || !weights.tensors.contains_key("render.tokens.weight")
+            || !weights.tensors.contains_key("fix.phone.weight")
+        {
+            return Err("incomplete Pizza voice".into());
+        }
+        let frontend = tokenize::Frontend::new(m)?;
+        let spec = serde_json::from_value(m["espeak"].clone()).map_err(|e| e.to_string())?;
+        let espeak = crate::Espeak::new(spec, frontend.phones());
+        Ok(Self {
+            sample_rate: 24000,
+            speakers,
+            espeak,
+            frontend,
+            weights,
+        })
+    }
+    pub fn speak(
+        &self,
+        grams: &[crate::Gram],
+        options: &PizzaOptions,
+    ) -> Result<crate::Audio, String> {
+        let speaker = match &options.speaker {
+            None => 0,
+            Some(name) => self
+                .speakers
+                .iter()
+                .position(|s| s == name)
+                .ok_or_else(|| format!("no speaker {name}"))?,
+        };
+        let input = self.frontend.prepare(grams)?;
+        if input.seq.len() > 512 {
+            return Err("utterance exceeds the voice token limit".into());
+        }
+        let (durations, controls) = prosody::infer(&self.weights, &input, speaker, 3000)?;
+        let samples = render::render(
+            &self.weights,
+            &input.seq,
+            &input.words,
+            speaker,
+            &durations,
+            &controls,
+            options.seed,
+        );
+        if samples.iter().any(|s| !s.is_finite()) {
+            return Err("non-finite audio".into());
+        }
+        Ok(crate::Audio {
+            samples,
+            sample_rate: self.sample_rate,
+        })
+    }
+    pub fn warmup(&self) -> Result<(), String> {
+        let gram = crate::Gram {
+            words: vec!["x".into()],
+            pos: vec!["X".into()],
+            count: 1.,
+            phonemes: self.frontend.phones()[0].clone(),
+        };
+        self.speak(&[gram], &PizzaOptions::default()).map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_bad_bundles() {
+        for bytes in [&[][..], &[0xff; 8], &[8, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert!(PizzaVoice::load(bytes).is_err());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires exported v32 bundle and v20 PyTorch reference"]
+    fn waveform_parity() {
+        let read = |key| std::fs::read(std::env::var(key).unwrap()).unwrap();
+        let voice = PizzaVoice::load(&read("PIZZA_WEIGHTS")).unwrap();
+        let cases: Vec<Value> = serde_json::from_slice(&read("PIZZA_PARITY")).unwrap();
+        let grams: Vec<crate::Gram> = serde_json::from_value(cases[0]["grams"].clone()).unwrap();
+        let dir = std::path::PathBuf::from(std::env::var_os("PIZZA_RENDER_DIR").unwrap());
+        let reference =
+            Weights::load(&std::fs::read(dir.join("render-parity.safetensors")).unwrap()).unwrap();
+        let wave = reference.get("wave");
+        let audio = voice.speak(&grams, &PizzaOptions::default()).unwrap();
+        assert_eq!(audio.sample_rate, 24000);
+        assert_eq!(audio.samples.len(), wave.len());
+        let error = audio
+            .samples
+            .iter()
+            .zip(wave)
+            .map(|(x, y)| f64::from(x - y).powi(2))
+            .sum::<f64>();
+        let power = wave.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>();
+        let relative = (error / power).sqrt();
+        eprintln!("grams to waveform relative RMS error: {relative}");
+        assert!(relative < 0.01);
+    }
+}

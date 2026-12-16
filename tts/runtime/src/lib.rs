@@ -1,9 +1,10 @@
-//! The lexide-speech engine: tokenizer, espeak mapping, a small ONNX interpreter for the exported StyleVoca
-//! stages, the stage chain and playback trimming. Load a voice from its `.voca` bytes, then `speak`.
+//! The lexide-speech engine. For English v32, load a verified SafeTensors
+//! bundle with [`pizza::PizzaVoice`]. The direct Rust inference path shares
+//! packed matrix kernels and text processing with the legacy runtime.
 //!
-//! It plays the published pre-v18 voices. Their exporter (`scripts/export_onnx.py`, `bundle_voice.py`) was removed with
-//! that model at the v18 consolidation; see commit 869186f1. The interpreter is generic over the graphs; an operator the
-//! kernels don't cover is a load-time error naming it.
+//! [`Voice`] plays the published pre-v18 `.voca` ONNX bundles. Their exporter
+//! (`scripts/export_onnx.py`, `bundle_voice.py`) was removed at the v18
+//! consolidation; see commit 869186f1.
 
 mod espeak;
 mod frontend;
@@ -12,6 +13,7 @@ mod gemm;
 mod graph;
 mod math;
 mod ops;
+pub mod pizza;
 mod proto;
 mod sampler;
 mod simd;
