@@ -1,0 +1,149 @@
+{
+  "id": "pocket-2m",
+  "metadata": {
+    "voice": "alba",
+    "language": "english_2m_2026-10",
+    "runtime": "Kyutai Pocket TTS Python API",
+    "package": "4.0.1",
+    "torch": "2.10.0+cpu",
+    "seed": 42,
+    "quantize": false,
+    "sampler_decode_steps": 1,
+    "source": "kyutai/pocket-tts-without-voice-cloning",
+    "revision": "a7056f505a4a8ca72d8b5fb1440071d6f1a35739"
+  },
+  "cpu": [
+    10
+  ],
+  "prompts": [
+    "I suggest a different approach.",
+    "I promised Tom and Mary I'd listen to what they had to say.",
+    "Which one of you wasn't on the bus?",
+    "Do you really want to live in Boston?",
+    "Let's not send him back alive."
+  ],
+  "load_start": [
+    3.146484375,
+    4.63232421875,
+    4.83984375
+  ],
+  "passes": [
+    {
+      "audio": 10.72,
+      "wall": 1.2600543247535825,
+      "speed": 8.507569705057291,
+      "items": [
+        {
+          "samples": 42240,
+          "rate": 24000,
+          "wall": 0.20800707675516605,
+          "cpu": 0.20607592100000005
+        },
+        {
+          "samples": 69120,
+          "rate": 24000,
+          "wall": 0.34299307595938444,
+          "cpu": 0.33988538299999993
+        },
+        {
+          "samples": 49920,
+          "rate": 24000,
+          "wall": 0.24217733088880777,
+          "cpu": 0.240137029
+        },
+        {
+          "samples": 51840,
+          "rate": 24000,
+          "wall": 0.25351180229336023,
+          "cpu": 0.25119182800000006
+        },
+        {
+          "samples": 44160,
+          "rate": 24000,
+          "wall": 0.21336503885686398,
+          "cpu": 0.21133672199999998
+        }
+      ]
+    },
+    {
+      "audio": 10.72,
+      "wall": 1.2681222315877676,
+      "speed": 8.453443787179644,
+      "items": [
+        {
+          "samples": 42240,
+          "rate": 24000,
+          "wall": 0.2124878540635109,
+          "cpu": 0.21047349799999981
+        },
+        {
+          "samples": 69120,
+          "rate": 24000,
+          "wall": 0.33745771925896406,
+          "cpu": 0.3343107320000005
+        },
+        {
+          "samples": 48000,
+          "rate": 24000,
+          "wall": 0.2419043369591236,
+          "cpu": 0.23953253600000046
+        },
+        {
+          "samples": 51840,
+          "rate": 24000,
+          "wall": 0.2508375043980777,
+          "cpu": 0.24844328400000038
+        },
+        {
+          "samples": 46080,
+          "rate": 24000,
+          "wall": 0.2254348169080913,
+          "cpu": 0.22347066599999987
+        }
+      ]
+    },
+    {
+      "audio": 10.56,
+      "wall": 1.2659732177853584,
+      "speed": 8.341408689887793,
+      "items": [
+        {
+          "samples": 42240,
+          "rate": 24000,
+          "wall": 0.21442106273025274,
+          "cpu": 0.21256472899999945
+        },
+        {
+          "samples": 69120,
+          "rate": 24000,
+          "wall": 0.3356700958684087,
+          "cpu": 0.3327078480000001
+        },
+        {
+          "samples": 48000,
+          "rate": 24000,
+          "wall": 0.24748495873063803,
+          "cpu": 0.24514222799999974
+        },
+        {
+          "samples": 49920,
+          "rate": 24000,
+          "wall": 0.24325088877230883,
+          "cpu": 0.241202554
+        },
+        {
+          "samples": 44160,
+          "rate": 24000,
+          "wall": 0.22514621168375015,
+          "cpu": 0.223186224
+        }
+      ]
+    }
+  ],
+  "speed": 8.453443787179644,
+  "load_end": [
+    3.146484375,
+    4.63232421875,
+    4.83984375
+  ]
+}

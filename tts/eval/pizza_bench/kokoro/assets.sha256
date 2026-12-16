@@ -1,0 +1,8 @@
+2b4076d7bf872be3aedaa0107c2fc89e09979839d41f509107099785aa5ca803  assets/drmhse/nano-edge-tts/config.json
+37e5d337fe372db7db1fa017fa05d700aaec1e1f047124bc6d598ec916eda9ec  assets/drmhse/nano-edge-tts/nano_edge_tts.py
+28b76f18284e31e170cafccd8ba5856d29ee50b0c13d545cf77adaa8ea313db2  assets/drmhse/nano-edge-tts/nano-edge-tts.safetensors
+5abb01e2403b072bf03d04fde160443e209d7a0dad49a423be15196b9b43c17f  assets/hexgrad/Kokoro-82M/config.json
+496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4  assets/hexgrad/Kokoro-82M/kokoro-v1_0.pth
+0ab5709b8ffab19bfd849cd11d98f75b60af7733253ad0d67b12382a102cb4ff  assets/hexgrad/Kokoro-82M/voices/af_heart.pt
+021428dbdf35d2cc1d25f66e012ca2fef0439326eb3d60bea79955e223fdd713  assets/sahilmahendrakar/Paradee-8M-v1.3/config.json
+f68ed87562d040693dd0dd34e99c11b35ca24294e2149b840503bd1f25a2199f  assets/sahilmahendrakar/Paradee-8M-v1.3/onnx/paradee_int8.onnx

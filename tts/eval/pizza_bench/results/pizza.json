@@ -1,0 +1,144 @@
+{
+  "id": "pizza",
+  "metadata": {
+    "voice": "achernar",
+    "seed": 0,
+    "runtime": "native Rust release, eSpeak-NG en-us CLI",
+    "weights": "pizza-v32-int8.safetensors",
+    "sha256": "a0059b9cd0c71910f4101df222dfade78fb7bdac9a2f38d140f4c89180ff45c2"
+  },
+  "cpu": [
+    10
+  ],
+  "prompts": [
+    "I suggest a different approach.",
+    "I promised Tom and Mary I'd listen to what they had to say.",
+    "Which one of you wasn't on the bus?",
+    "Do you really want to live in Boston?",
+    "Let's not send him back alive."
+  ],
+  "load_start": [
+    4.66162109375,
+    7.3740234375,
+    5.44482421875
+  ],
+  "passes": [
+    {
+      "audio": 13.429333333333332,
+      "wall": 0.586733555,
+      "speed": 22.888299499648237,
+      "items": [
+        {
+          "samples": 51968,
+          "rate": 24000,
+          "wall": 0.095517778,
+          "cpu": 0.082496615
+        },
+        {
+          "samples": 102400,
+          "rate": 24000,
+          "wall": 0.179556303,
+          "cpu": 0.164804223
+        },
+        {
+          "samples": 62720,
+          "rate": 24000,
+          "wall": 0.112782299,
+          "cpu": 0.098629815
+        },
+        {
+          "samples": 55040,
+          "rate": 24000,
+          "wall": 0.104737808,
+          "cpu": 0.091162781
+        },
+        {
+          "samples": 50176,
+          "rate": 24000,
+          "wall": 0.094139367,
+          "cpu": 0.080640605
+        }
+      ]
+    },
+    {
+      "audio": 13.429333333333332,
+      "wall": 0.583991811,
+      "speed": 22.995756242433565,
+      "items": [
+        {
+          "samples": 51968,
+          "rate": 24000,
+          "wall": 0.09614389,
+          "cpu": 0.083188478
+        },
+        {
+          "samples": 102400,
+          "rate": 24000,
+          "wall": 0.177469344,
+          "cpu": 0.16265958
+        },
+        {
+          "samples": 62720,
+          "rate": 24000,
+          "wall": 0.11232142,
+          "cpu": 0.098721178
+        },
+        {
+          "samples": 55040,
+          "rate": 24000,
+          "wall": 0.104249416,
+          "cpu": 0.09046011
+        },
+        {
+          "samples": 50176,
+          "rate": 24000,
+          "wall": 0.093807741,
+          "cpu": 0.080487483
+        }
+      ]
+    },
+    {
+      "audio": 13.429333333333332,
+      "wall": 0.583554365,
+      "speed": 23.0129943991308,
+      "items": [
+        {
+          "samples": 51968,
+          "rate": 24000,
+          "wall": 0.095222682,
+          "cpu": 0.082341982
+        },
+        {
+          "samples": 102400,
+          "rate": 24000,
+          "wall": 0.176780344,
+          "cpu": 0.162227253
+        },
+        {
+          "samples": 62720,
+          "rate": 24000,
+          "wall": 0.112053804,
+          "cpu": 0.098262642
+        },
+        {
+          "samples": 55040,
+          "rate": 24000,
+          "wall": 0.104753237,
+          "cpu": 0.091110745
+        },
+        {
+          "samples": 50176,
+          "rate": 24000,
+          "wall": 0.094744298,
+          "cpu": 0.081632579
+        }
+      ]
+    }
+  ],
+  "speed": 22.995756242433565,
+  "load_end": [
+    4.66162109375,
+    7.3740234375,
+    5.44482421875
+  ]
+}

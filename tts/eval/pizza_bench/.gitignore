@@ -1,0 +1,13 @@
+__pycache__/
+.venv/
+clips/
+leveled/
+*/assets/
+*/weights/
+mp/audio/
+mp/source/
+kokoro/.hf/
+pizza-bench
+
+!results/
+!results/*.json

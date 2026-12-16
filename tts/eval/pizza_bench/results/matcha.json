@@ -1,0 +1,143 @@
+{
+  "id": "matcha",
+  "metadata": {
+    "voice": "matcha_ljspeech",
+    "runtime": "PyTorch 2.5.1+cpu CPU",
+    "model": "shivammehta25/Matcha-TTS@bd4d90d93214b37f7a159cf205ae85762c2c10aa",
+    "settings": "CLI unbatched defaults: 10 ODE steps, temperature 0.667, length_scale 0.95, HiFi-GAN T2 v1, denoiser 0.00025; seed 0"
+  },
+  "cpu": [
+    10
+  ],
+  "prompts": [
+    "I suggest a different approach.",
+    "I promised Tom and Mary I'd listen to what they had to say.",
+    "Which one of you wasn't on the bus?",
+    "Do you really want to live in Boston?",
+    "Let's not send him back alive."
+  ],
+  "load_start": [
+    3.53564453125,
+    5.37158203125,
+    5.07958984375
+  ],
+  "passes": [
+    {
+      "audio": 12.852244897959185,
+      "wall": 12.319902719464153,
+      "speed": 1.0432099336023155,
+      "items": [
+        {
+          "samples": 53248,
+          "rate": 22050,
+          "wall": 2.0727406330406666,
+          "cpu": 2.0579586709999997
+        },
+        {
+          "samples": 85760,
+          "rate": 22050,
+          "wall": 3.8853969797492027,
+          "cpu": 3.8586815199999993
+        },
+        {
+          "samples": 46080,
+          "rate": 22050,
+          "wall": 2.1338260802440345,
+          "cpu": 2.1173882630000023
+        },
+        {
+          "samples": 53504,
+          "rate": 22050,
+          "wall": 2.300552247092128,
+          "cpu": 2.2843099980000012
+        },
+        {
+          "samples": 44800,
+          "rate": 22050,
+          "wall": 1.9273867793381214,
+          "cpu": 1.9142599849999975
+        }
+      ]
+    },
+    {
+      "audio": 12.852244897959185,
+      "wall": 11.6212128396146,
+      "speed": 1.1059297403235075,
+      "items": [
+        {
+          "samples": 53248,
+          "rate": 22050,
+          "wall": 2.073182966094464,
+          "cpu": 2.0593443130000004
+        },
+        {
+          "samples": 85760,
+          "rate": 22050,
+          "wall": 3.756879495922476,
+          "cpu": 3.731737321999997
+        },
+        {
+          "samples": 46080,
+          "rate": 22050,
+          "wall": 1.809560492169112,
+          "cpu": 1.7969674490000038
+        },
+        {
+          "samples": 53504,
+          "rate": 22050,
+          "wall": 2.147277122363448,
+          "cpu": 2.1320123960000004
+        },
+        {
+          "samples": 44800,
+          "rate": 22050,
+          "wall": 1.8343127630650997,
+          "cpu": 1.8164285580000055
+        }
+      ]
+    },
+    {
+      "audio": 12.852244897959185,
+      "wall": 11.810848048422486,
+      "speed": 1.088172910638351,
+      "items": [
+        {
+          "samples": 53248,
+          "rate": 22050,
+          "wall": 2.138291004113853,
+          "cpu": 2.1230070659999996
+        },
+        {
+          "samples": 85760,
+          "rate": 22050,
+          "wall": 3.86192020913586,
+          "cpu": 3.8341148700000005
+        },
+        {
+          "samples": 46080,
+          "rate": 22050,
+          "wall": 1.8616802883334458,
+          "cpu": 1.848720679000003
+        },
+        {
+          "samples": 53504,
+          "rate": 22050,
+          "wall": 2.1506304778158665,
+          "cpu": 2.1348565099999988
+        },
+        {
+          "samples": 44800,
+          "rate": 22050,
+          "wall": 1.7983260690234601,
+          "cpu": 1.785463571000001
+        }
+      ]
+    }
+  ],
+  "speed": 1.088172910638351,
+  "load_end": [
+    3.00927734375,
+    5.00830078125,
+    4.96875
+  ]
+}
