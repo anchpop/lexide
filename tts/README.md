@@ -1,8 +1,18 @@
 # On-device speech
 
+## Pizza v32 — English inference
+
+The [live demo](https://anchpop.github.io/lexide/pizza/) runs six English voices in the browser. The [Rust runtime](runtime/src/pizza/mod.rs) loads one FP32 SafeTensors bundle shared by all six voices. The demo uses eSpeak NG for phonemization. Different frontends can produce different pronunciations even when the model weights match.
+
+BERT-Tiny and the phonetic encoder condition a deterministic predictor (v29d) that selects 32 latent values per word. The v29a decoder expands these into durations and frame controls. A learned v32 residual adjusts energy and voicing without changing timing, pitch or jitter. The v20 renderer produces mono 24 kHz audio. Inference does not need a reference recording or the VAE training encoder.
+
+See the [browser API](web/README.md) for usage and [export and parity instructions](scripts/V32_EXPORT.md) for rebuilding from external research artifacts. The Python training commands below describe the earlier model, **not** a recipe for reproducing v32.
+
+## Earlier Python model
+
 Lexide trains one speech model per language. The text encoder reads phones, lexical features and each word's spelling from yap grams. A flow draws the sentence's reading: the mean phone length and pitch of four overlapping regions, seeded by the take. From the reading, the voice and each word's prominence, a convolutional head predicts phone durations and pauses. A style-conditioned LSTM then predicts pitch, voicing, energy and cycle jitter on a 256-sample grid. The decoder renders mono 24 kHz audio with a style-conditioned convolutional trunk and a complex STFT head. The head processes the bottom 65 bins individually and the upper 192 bins in groups of four. Its oscillator draws every glottal cycle's period independently (`pizza/cycles.c`, compiled with `cc` on first use) and streams with carried state.
 
-## Training
+### Training
 
 Run the Python commands from this directory with `PYTHONPATH=.` and `PIZZA_LANGUAGE` set to the inventory language. The following paths illustrate an English run.
 
@@ -23,7 +33,7 @@ python -m pizza.train_renderer --base runs/text/inference.pt --labels features/e
   --sample-script data/decoder_v12_validation.jsonl --output runs/renderer
 ```
 
-## Synthesis and deployment
+### Synthesis
 
 `pizza.speak` renders script rows containing grams. A row's `speaker`, `take` and `pitch_range` override the command-line options, so a listening panel is a script with those fields.
 
@@ -31,4 +41,4 @@ python -m pizza.train_renderer --base runs/text/inference.pt --labels features/e
 python -m pizza.speak --checkpoint runs/renderer/inference.pt --script data/decoder_v12_validation.jsonl --output out
 ```
 
-The Rust runtime and the web package play the published `.voca` bundles, which were exported from the previous StyleTTS-based model. There is no exporter for the current model yet. After building the web package, `node eval/bench.mjs BUNDLE REQUESTS` times synthesis on requests containing grams and options. The language-specific frontend code and licensing notices are in [frontends](frontends/README.md), the espeak adapter is in [web-espeak](web-espeak/README.md), and the browser API and parity commands are in [web](web/README.md).
+The Rust runtime and the web package also support the published `.voca` bundles, which were exported from the previous StyleTTS-based model. After building the web package, `node eval/bench.mjs BUNDLE REQUESTS` times synthesis on requests containing grams and options. The language-specific frontend code and licensing notices are in [frontends](frontends/README.md), the espeak adapter is in [web-espeak](web-espeak/README.md), and the browser API and parity commands are in [web](web/README.md).
