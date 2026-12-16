@@ -1,5 +1,9 @@
 # On-device speech
 
+## Pizza v33 — training baseline
+
+The [v33 recipe](scripts/V33.md) trains one BERT-conditioned phoneme encoder through the prosody codec stage, then freezes it for both prosody prediction and rendering. The English reference run starts from fresh Pizza weights and uses the original 44,963 training clips. See [offline filtering](scripts/FILTERING.md) for new datasets. Compare on the same Yap annotations before evaluating the separately adapted public eSpeak model.
+
 ## Pizza v32 — English inference
 
 The [live demo](https://anchpop.github.io/lexide/pizza/) uses Achernar in English. The [Rust runtime](runtime/src/pizza/mod.rs) loads one SafeTensors bundle shared by all six supported voices. The browser downloads 8-bit weights and expands them to FP32 on load. The demo uses eSpeak NG for phonemization. Different frontends can produce different pronunciations even when the model weights match.
