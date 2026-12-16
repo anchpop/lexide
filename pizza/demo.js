@@ -1,4 +1,4 @@
-import {loadVoice} from './lexide-speech/index.js'
+import {loadVoice} from './v32-int8/index.js'
 import {loadEspeak} from './espeak-ng/index.mjs'
 
 const el = id => document.getElementById(id)
@@ -76,9 +76,9 @@ async function listen(button, makeBuffer) {
 }
 
 async function synthesize(voice, text) {
-  try { return await voice.speak(text) }
+  try { return await voice.speak(text, {speaker: 'achernar'}) }
   catch (error) {
-    if (!/exceeds the voice token limit|Invalid predicted frame count/.test(error.message)) throw error
+    if (!/exceeds the voice (token|frame) limit|exceeds BERT's 512-token context/.test(error.message)) throw error
   }
   const middle = text.length / 2
   let cuts = [...text.matchAll(/(?<=[.!?。！？।])\s*(?=\S)/gu)].map(match => match.index)
@@ -103,7 +103,7 @@ el('demo').onsubmit = event => {
   listen(speak, async () => {
     // English has an instant sample while its first local reading is being prepared.
     if (current.language === 'eng' && text === current.text && !current.sample) {
-      return context.decodeAudioData(await (await read('./clips/default.mp3')).arrayBuffer())
+      return context.decodeAudioData(await (await read('./clips/default.mp3?v=32-int8')).arrayBuffer())
     }
     const {samples, sampleRate} = text === current.text && current.sample
       ? current.sample : await synthesize(await prepare(current), text)
@@ -134,7 +134,7 @@ function prepare(choice) {
 }
 
 async function chart() {
-  const models = await (await read('./speeds.json')).json()
+  const models = await (await read('./speeds.json?v=32-int8')).json()
   const max = Math.max(...models.map(model => model.speed))
   for (const {name, id, speed} of models) {
     const label = document.createElement(id === 'pizza' ? 'strong' : 'span')
@@ -143,7 +143,7 @@ async function chart() {
     button.textContent = 'Play'
     button.setAttribute('aria-label', name + ' audio sample')
     button.onclick = () => listen(button, async () => {
-      const response = await read('./clips/' + id + '.mp3')
+      const response = await read('./clips/' + id + '.mp3' + (id === 'pizza' ? '?v=32-int8' : ''))
       return context.decodeAudioData(await response.arrayBuffer())
     })
     const track = document.createElement('div')
@@ -162,7 +162,7 @@ async function chart() {
 async function languages() {
   const choices = await (await read('./languages.json')).json()
   for (const {name, language: code, available} of choices) {
-    if (available) language.add(new Option(name, code))
+    if (available && code === 'eng') language.add(new Option(name, code))
   }
   language.onchange = () => {
     ++generation
