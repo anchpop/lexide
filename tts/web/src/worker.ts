@@ -1,7 +1,7 @@
-import init, {Voice as Engine} from './runtime.js'
-import {wasmHash} from './assets.mjs'
+import init, {Voice as Engine, PizzaVoice} from './runtime.js'
+import {wasmHash, legacyVoiceBase} from './assets.mjs'
 import {readAsset} from './cache.js'
-import {voiceBase, voices} from './catalog.js'
+import {english, englishURL, voices} from './catalog.js'
 import type {Progress, Gram, SpeakOptions} from './index.js'
 
 const progress = (progress: Progress) => self.postMessage({progress})
@@ -14,17 +14,19 @@ async function loadFrontend(language: string) {
 async function load(language: string) {
   const hash = voices.get(language)
   if (!hash) throw new Error('No voice for ' + language)
+  const pizza = hash === english
   const root = await navigator.storage?.getDirectory?.().catch(() => undefined)
   const dir = await root?.getDirectoryHandle('lexide-speech', {create: true})
   const frontend = language.endsWith('/text') ? language.split('/')[0] : undefined
   const [bundle, wasm] = await Promise.all([
-    readAsset(dir, 'voice', hash, new URL(hash + '.voca', voiceBase), progress),
+    readAsset(dir, 'voice', hash, pizza ? englishURL : new URL(hash + '.voca', legacyVoiceBase), progress),
     readAsset(dir, 'wasm', wasmHash, new URL('./runtime_bg.wasm', import.meta.url), progress),
     frontend && loadFrontend(frontend),
   ])
   await init({module_or_path: wasm})
   progress({phase: 'sessions'})
-  const engine = new Engine(new Uint8Array(bundle))
+  const Voice = pizza ? PizzaVoice : Engine
+  const engine = new Voice(new Uint8Array(bundle))
   if (engine.textFrontend !== frontend) throw new Error('Voice front end does not match the catalog')
   progress({phase: 'warmup'})
   engine.warmup()
@@ -42,9 +44,12 @@ async function load(language: string) {
   return engine
 }
 
-// The engine takes seeds as u32; an unset take draws a fresh delivery.
-function settings({take = crypto.getRandomValues(new Uint32Array(1))[0], seed = 0, ...rest}: SpeakOptions = {}) {
-  if (!Number.isSafeInteger(take) || !Number.isSafeInteger(seed)) throw new RangeError('Invalid take or seed')
+// Pizza predicts a single delivery. Only the older models draw a random take.
+function settings({seed = 0, ...options}: SpeakOptions = {}) {
+  if (!Number.isSafeInteger(seed)) throw new RangeError('Invalid seed')
+  if (engine instanceof PizzaVoice) return JSON.stringify({...options, seed: seed >>> 0})
+  const {take = crypto.getRandomValues(new Uint32Array(1))[0], ...rest} = options
+  if (!Number.isSafeInteger(take)) throw new RangeError('Invalid take')
   return JSON.stringify({...rest, take: take >>> 0, seed: seed >>> 0})
 }
 

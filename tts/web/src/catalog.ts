@@ -1,8 +1,9 @@
-// Voices are served from voices/ next to the package until a public host is chosen.
-export const voiceBase = new URL('./voices/', import.meta.url)
+// English text and yap grams share one v32 model, including the BERT vocabulary.
+export const english = 'bf7ea26de68a842cd300ddf755550b1e1cbc0e3c0ddd774fa31c6963ed326d7e'
+export const englishURL = new URL(`./voices/${english}.safetensors`, import.meta.url)
 export const voices = new Map([
-  ['eng/yap', '9982783a8fa66d0aae6ac700e08e06598959b1e78b016bd6e617f129c45e47d6'],
-  ['eng/espeak', 'fab088305f746fa433f418b6a02f4d52cacddd16fe6333ba7d90543614364089'],
+  ['eng/yap', english],
+  ['eng/espeak', english],
   ['fra/espeak', '32998b591d4a21bc8068b66bdf43f7fda0f177e1fa502a62890685be5145aedc'],
   ['deu/espeak', '3471c51c8c4564e4e2570327d4b7e0a9f2250b4be3f9d137c511c7b834c63fdd'],
   ['ita/espeak', 'b2ee6cefc0387ea1ca80b07af015f9a6ca9d882e170de9f8995083d5a23bdb87'],

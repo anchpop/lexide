@@ -12,7 +12,11 @@ for (const language of ['hin', 'zho-hans', 'jpn', 'kor', 'tha']) {
 }
 await rm('dist/.gitignore')
 const hash = createHash('sha256').update(await readFile('dist/runtime_bg.wasm')).digest('hex')
-await writeFile('dist/assets.mjs', `export const wasmHash = '${hash}'\n`)
+// GitHub Pages retains its older language bundles alongside the previous package.
+const legacy = process.env.LEXIDE_LEGACY_VOICES || './voices/'
+await writeFile('dist/assets.mjs', `export const wasmHash = '${hash}'
+export const legacyVoiceBase = new URL(${JSON.stringify(legacy)}, import.meta.url)
+`)
 
 const licenses = '../frontends/licenses/'
 const notices = [await readFile('../frontends/NOTICE', 'utf8')]

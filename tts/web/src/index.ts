@@ -21,12 +21,15 @@ export interface LoadOptions {
   signal?: AbortSignal
   onProgress?: (event: Progress) => void
 }
-export interface SpeakOptions {
+/** English Pizza v32: a deterministic reading with optional excitation noise seed. */
+export interface PizzaOptions {
   speaker?: string
+  seed?: number
+}
+/** Older voices also support sampled delivery and explicit prosody controls. */
+export interface SpeakOptions extends PizzaOptions {
   /** Seed of the delivery; unset draws a new one each call. */
   take?: number
-  /** Seed of the source noise and pitch jitter (0). */
-  seed?: number
   /** Spread of the delivery around the typical reading (1; 0 is the typical reading). */
   variety?: number
   /** 0.25 to 4 (1). */
@@ -48,15 +51,16 @@ export interface Audio {
   samples: Float32Array
   sampleRate: number
 }
-export interface Voice<Input = readonly Gram[]> {
+export interface Voice<Input = readonly Gram[], Options = SpeakOptions> {
   speakers: readonly string[]
-  speak(input: Input, options?: SpeakOptions): Promise<Audio>
+  speak(input: Input, options?: Options): Promise<Audio>
   release(): void
 }
 
-export function loadVoice(language: string, source: Espeak | 'text', options?: LoadOptions): Promise<Voice<string>>
-export function loadVoice(language: string, source: 'yap', options?: LoadOptions): Promise<Voice>
-export function loadVoice(language: string, options?: LoadOptions): Promise<Voice>
+type OptionsFor<L> = L extends 'eng' ? PizzaOptions : SpeakOptions
+export function loadVoice<L extends string>(language: L, source: Espeak | 'text', options?: LoadOptions): Promise<Voice<string, OptionsFor<L>>>
+export function loadVoice<L extends string>(language: L, source: 'yap', options?: LoadOptions): Promise<Voice<readonly Gram[], OptionsFor<L>>>
+export function loadVoice<L extends string>(language: L, options?: LoadOptions): Promise<Voice<readonly Gram[], OptionsFor<L>>>
 export async function loadVoice(language: string, source: 'yap' | 'text' | Espeak | LoadOptions = 'yap',
                                 options: LoadOptions = {}): Promise<Voice | Voice<string>> {
   let espeak: Espeak | undefined

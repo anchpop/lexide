@@ -1,21 +1,21 @@
-// CHROMIUM_PATH=/path/to/chromium pnpm test:browser /path/to/yap.voca [/path/to/espeak.voca [built-in-voice.voca ...]]
-// Serves the built package with the given voices standing in for the catalog's, then checks loading, OPFS caching,
-// speaking with every option, reproducibility, and (with an espeak voice) text through ../../web-espeak/dist.
+// CHROMIUM_PATH=/path/to/chromium pnpm test:browser /path/to/pizza-v32.safetensors [built-in-voice.voca ...]
+// Set ESPEAK_DIST to also exercise text through a local build of ../../web-espeak.
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
-import {basename} from 'node:path'
+import {basename, join, relative} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {chromium} from 'playwright-core'
 
-const [yapPath, espeakPath, ...builtinPaths] = process.argv.slice(2)
-if (!yapPath) throw new Error('Supply an English yap .voca file')
-const hashOf = path => basename(path, '.voca')
-const files = new Map([yapPath, espeakPath, ...builtinPaths].filter(Boolean).map(p => ['/pkg/voices/' + basename(p), p]))
+const [pizzaPath, ...builtinPaths] = process.argv.slice(2)
+if (!pizzaPath) throw new Error('Supply the English Pizza v32 SafeTensors bundle')
 const dist = new URL('../dist/', import.meta.url)
-// The catalog pins hashes; point it at the voices under test.
-const catalog = (await readFile(new URL('catalog.js', dist), 'utf8'))
-  .replace(/(\['eng\/yap', ')\w+/, '$1' + hashOf(yapPath))
-  .replace(/(\['eng\/espeak', ')\w+/, '$1' + (espeakPath ? hashOf(espeakPath) : 'none'))
+const {english} = await import(new URL('catalog.js', dist))
+const {legacyVoiceBase} = await import(new URL('assets.mjs', dist))
+const location = relative(fileURLToPath(dist), fileURLToPath(legacyVoiceBase)).replaceAll('\\', '/')
+const legacy = new URL(location + '/', 'http://localhost/pkg/').pathname
+const files = new Map(builtinPaths.map(p => [legacy + basename(p), p]))
+files.set(`/pkg/voices/${english}.safetensors`, pizzaPath)
 const requests = []
 const server = createServer(async (req, res) => {
   requests.push(req.url)
@@ -30,10 +30,9 @@ const server = createServer(async (req, res) => {
   }
   let data
   if (files.has(req.url)) data = await readFile(files.get(req.url))
-  else if (req.url === '/pkg/catalog.js') data = Buffer.from(catalog)
   else if (/^\/pkg\/[\w.-]+$/.test(req.url)) data = await readFile(new URL(basename(req.url), dist)).catch(() => undefined)
-  else if (/^\/espeak\/[\w.-]+$/.test(req.url)) {
-    data = await readFile(new URL('../../web-espeak/dist/' + basename(req.url), import.meta.url)).catch(() => undefined)
+  else if (process.env.ESPEAK_DIST && /^\/espeak\/[\w.-]+$/.test(req.url)) {
+    data = await readFile(join(process.env.ESPEAK_DIST, basename(req.url))).catch(() => undefined)
   }
   if (!data) { res.writeHead(404); return res.end() }
   res.setHeader('Content-Type', req.url.endsWith('js') ? 'text/javascript'
@@ -46,12 +45,6 @@ const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH
 try {
   const page = await browser.newPage()
   const origin = 'http://127.0.0.1:' + server.address().port
-  // Redirect the pinned hosting origin to the identical exported asset on loopback.
-  await page.context().route('**/voices/*.voca', route => {
-    const url = new URL(route.request().url())
-    if (url.origin === origin) return route.continue()
-    return route.fulfill({status: 307, headers: {location: origin + url.pathname, 'access-control-allow-origin': '*'}})
-  })
   await page.goto(origin)
   const rows = JSON.parse(await readFile(new URL('utterances.json', import.meta.url)))
   async function load() {
@@ -69,40 +62,38 @@ try {
   assert.equal(cold.events.filter(e => e.phase === 'download').length, 2)
   console.log('cold', JSON.stringify(cold))
   const spoken = await page.evaluate(async rows => {
-    const options = [{}, {pitchShift: .1, pitchJitter: 1.5, seed: 3, variety: .7},
-      {pitchRange: 1.6, commaPause: .3, stopPause: .5, voicedVowels: false}, {variety: 0, fixEnding: false}]
     const results = []
-    for (const [i, row] of rows.entries()) {
-      for (const extra of options) {
-        const request = {take: 9 * i, speed: 1 + .1 * i, speaker: voice.speakers[i], ...extra}
-        const [a, b] = [await voice.speak(row.grams, request), await voice.speak(row.grams, request)]
-        if (a.sampleRate !== 24000 || !a.samples.length || a.samples.some(x => !(Math.abs(x) <= 1))) {
-          throw new Error('Bad audio for case ' + i)
-        }
-        if (a.samples.length !== b.samples.length || a.samples.some((x, j) => x !== b.samples[j])) {
-          throw new Error('Same take and seed differ in case ' + i)
-        }
-        results.push(a.samples.length)
+    for (const [i, speaker] of voice.speakers.entries()) {
+      const request = {speaker, seed: i}
+      const {grams} = rows[i % rows.length]
+      const [a, b] = [await voice.speak(grams, request), await voice.speak(grams, request)]
+      if (a.sampleRate !== 24000 || !a.samples.some(x => Math.abs(x) > 0.001) || a.samples.some(x => !(Math.abs(x) <= 1))) {
+        throw new Error('Bad audio for ' + speaker)
       }
+      if (a.samples.length !== b.samples.length || a.samples.some((x, j) => x !== b.samples[j])) {
+        throw new Error('Same speaker and seed differ for ' + speaker)
+      }
+      results.push(a.samples.length)
     }
     const errors = []
-    for (const bad of [{speed: 9}, {speaker: 'nobody'}, {take: 1.5}, {pitch: 1}]) {
+    for (const bad of [{speed: 1}, {speaker: 'nobody'}, {seed: 1.5}, {take: 0}]) {
       await voice.speak(rows[0].grams, bad).then(() => errors.push('accepted ' + JSON.stringify(bad)), () => {})
     }
     await voice.speak([{words: ['.'], pos: ['PUNCT'], count: 0, phonemes: ''}])
-      .then(() => errors.push('accepted silence'), e => e.message.includes('speech') || errors.push(e.message))
+      .then(() => errors.push('accepted silence'), e => /speech|spoken words/.test(e.message) || errors.push(e.message))
     if (errors.length) throw new Error(errors.join('; '))
     return results
   }, rows)
+  assert.equal(spoken.length, 6)
   console.log('reproducible samples per request', spoken)
-  if (espeakPath) {
+  if (process.env.ESPEAK_DIST) {
     const lengths = await page.evaluate(async () => {
       const {loadVoice} = await import('/pkg/index.js')
       const {loadEspeak} = await import('/espeak/index.mjs')
-      const voice = await loadVoice('eng', await loadEspeak('en-us'))
+      const voice = await loadVoice('eng', await loadEspeak('en-us', {selectedDictionaryOnly: true}))
       const lengths = []
       for (const text of ['Wait, are you sure?', '‘Don’t’ – d’Artagnan… (hello)!', 'It was only a line.']) {
-        lengths.push((await voice.speak(text, {take: 0})).samples.length)
+        lengths.push((await voice.speak(text)).samples.length)
       }
       voice.release()
       return lengths
@@ -118,7 +109,7 @@ try {
   const start = requests.length
   const cached = await load()
   assert.equal(cached.events.filter(e => e.phase === 'opfs').length, 2)
-  assert.ok(!requests.slice(start).some(url => /\.(wasm|voca)$/.test(url)))
+  assert.ok(!requests.slice(start).some(url => /\.(wasm|voca|safetensors)$/.test(url)))
   console.log('cached', JSON.stringify(cached))
   assert.equal(await page.evaluate(async () => {
     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('lexide-speech')
@@ -132,9 +123,10 @@ try {
   assert.ok(await page.evaluate(async grams => (await voice.speak(grams)).samples.length > 0, rows[0].grams))
   await page.evaluate(() => voice.release())
   assert.ok(!requests.some(path => path.startsWith('/pkg/frontend-')))
+  assert.equal(requests.filter(path => path.endsWith('.safetensors')).length, 1)
   const selectedVoices = requests.filter(path => path.endsWith('.voca'))
   for (const path of builtinPaths) {
-    const voicePath = '/pkg/voices/' + basename(path)
+    const voicePath = legacy + basename(path)
     assert.ok(!selectedVoices.includes(voicePath), 'English loaded ' + voicePath)
     const bundle = await readFile(path)
     const {textFrontend} = JSON.parse(bundle.subarray(4, 4 + bundle.readUInt32LE()).toString())
