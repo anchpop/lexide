@@ -20,3 +20,12 @@ Omit `--parity` for a weights-only rebuild. Omit `--renderer` only for diagnosis
 - `__metadata__.manifest`: JSON string, including the English symbol/lexical spec, `bertVocab` in ID order, stock `espeak` mapping (`en-us`), six speakers, token/frame limits, sample rate and hop. eSpeak can supply grams but is **not** the original training frontend.
 
 `parity.json` is an array of 21 single-sentence Python reference cases, not a deployment asset. Each includes source text and grams, `seq` rows `[symbol, wordOwner, stress, tone, accent, pos, rarity, boundary]`, lowercase words, speaker index, WordPiece IDs and owners, pooled features (128/word), prior `mu` and `sd` and predicted `z` (32/word), integer durations (frames/token), `base` and corrected `controls` (four/frame: log pitch relative to 200 Hz, voicing, normalized log energy, jitter). All numeric arrays except `seq` are flat, row-major. `--parity` verifies the original cached-feature path and fresh BERT path against the selected listening set before writing fixtures. Rust parity is a separate test. The fixture uses the original grams, not an eSpeak re-phonemization.
+
+To test the Rust renderer separately, rerun the renderer exporter after producing `parity.json`. This writes `render-parity.safetensors` from the first fixture's durations and corrected controls.
+
+```sh
+PYTHONPATH="$R/lexide-v20" VOCA_LANGUAGE=eng python scripts/export_pizza_renderer.py \
+    "$R/lexide-lambda-v20/results/inference.pt" "$OUT" --parity "$OUT/parity.json"
+PIZZA_RENDER_DIR="$OUT" cargo test --manifest-path runtime/Cargo.toml --release \
+    --lib renderer_parity -- --ignored --nocapture
+```
