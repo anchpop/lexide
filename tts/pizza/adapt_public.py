@@ -237,6 +237,122 @@ def loss(teacher, student, rows, speakers):
     )
 
 
+@torch.no_grad()
+def freeze_targets(teacher, rows, device, batch):
+    """Precompute exact aligned FP32 teacher vectors once, on length-sorted inputs.
+
+    The v33 hidden state is independent of voice. Store contiguous real targets,
+    not views of padded batches, and release each batch's Yap inputs as we go.
+    """
+    order = sorted(range(len(rows)), key=lambda i: len(rows[i][0][0]))
+    for start in range(0, len(rows), batch):
+        block = order[start : start + batch]
+        t, s, alignments = zip(*(rows[i] for i in block))
+        h = teacher(t, torch.zeros(len(block), dtype=torch.long, device=device))[0].cpu()
+        for i, y, inputs, match in zip(block, h, s, alignments):
+            src, dst = zip(*match)
+            rows[i] = (y[list(src)], inputs, torch.tensor(dst))
+        if start % (batch * 250) == 0:
+            print(json.dumps(dict(cached_targets=start + len(block), total=len(rows))), flush=True)
+
+
+def cached_loss(student, rows, device):
+    targets, public, indices = zip(*rows)
+    pred = student(public, torch.zeros(len(rows), dtype=torch.long, device=device))[0]
+    # Index just the aligned phone pairs, matching the uncached loss exactly.
+    b = torch.repeat_interleave(torch.arange(len(rows)), torch.tensor([len(x) for x in indices]))
+    y = torch.cat(targets).to(device)
+    x = pred[b.to(device), torch.cat(indices).to(device)]
+    return (x - y).square().sum() / y.square().sum().clamp_min(1e-8)
+
+
+def epoch(rows, batch, seed):
+    """Shuffle within nearby lengths, then shuffle batches. No dropped tail."""
+    rng = random.Random(seed)
+    order = sorted(range(len(rows)), key=lambda i: len(rows[i][1][0]))
+    blocks = []
+    for start in range(0, len(order), 8 * batch):
+        group = order[start : start + 8 * batch]
+        rng.shuffle(group)
+        blocks.extend(group[i : i + batch] for i in range(0, len(group), batch))
+    rng.shuffle(blocks)
+    return blocks
+
+
+def fit_shared(teacher, student, optimizer, data, args, provenance):
+    import time
+    from .v33 import atomic
+
+    freeze_targets(teacher, data, args.device, args.batch)
+    val = sorted(data[: args.held_out], key=lambda row: len(row[1][0]))
+    train = data[args.held_out :]
+
+    @torch.no_grad()
+    def score():
+        # Accumulate the numerator and denominator before dividing, so the
+        # held-out score does not depend on how sentences are bucketed.
+        num = den = 0.0
+        for i in range(0, len(val), args.batch):
+            rows = val[i : i + args.batch]
+            weight = sum(float(target.square().sum()) for target, _, _ in rows)
+            num += float(cached_loss(student, rows, args.device)) * weight
+            den += weight
+        return num / max(den, 1e-8)
+
+    args.output.parent.mkdir(exist_ok=True, parents=True)
+    state_path = args.output.with_suffix(".training.pt")
+    params = dict(
+        **provenance,
+        corpus=digest(args.corpus),
+        validation=digest(args.validation),
+        heads=digest(args.heads),
+        batch=args.batch,
+        limit=args.limit,
+        held_out=args.held_out,
+        train=len(train),
+        steps=args.steps,
+    )
+    first = 1
+    if state_path.exists():
+        state = torch.load(state_path, map_location="cpu", weights_only=True)
+        if state["params"] != params:
+            raise ValueError("public adaptation resume inputs differ")
+        student.load_state_dict(state["student"])
+        optimizer.load_state_dict(state["optimizer"])
+        first = state["step"] + 1
+        before = state["before"]
+    else:
+        before = score()
+    print(json.dumps(dict(first=first, held_out_before=before)), flush=True)
+    per_epoch = (len(train) + args.batch - 1) // args.batch
+    start = time.monotonic()
+    for step in range(first, args.steps + 1):
+        number, offset = divmod(step - 1, per_epoch)
+        if offset == 0 or step == first:
+            batches = epoch(train, args.batch, 32 + number)
+        optimizer.zero_grad(set_to_none=True)
+        error = cached_loss(student, [train[i] for i in batches[offset]], args.device)
+        error.backward()
+        nn.utils.clip_grad_norm_(student.parameters(), 1.0, error_if_nonfinite=True)
+        optimizer.step()
+        if step == first or step % 100 == 0 or step == args.steps:
+            line = dict(step=step, relative_mse=float(error.detach()), seconds=time.monotonic() - start)
+            if step % 1000 == 0 or step == args.steps:
+                line["validation"] = score()
+                atomic(
+                    state_path,
+                    dict(
+                        step=step,
+                        params=params,
+                        before=before,
+                        student=student.state_dict(),
+                        optimizer=optimizer.state_dict(),
+                    ),
+                )
+            print(json.dumps(line, allow_nan=False), flush=True)
+    return [before], [score()]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for arg in ("teacher", "corpus", "validation", "heads", "output"):
@@ -265,9 +381,9 @@ def main():
     optimizer = torch.optim.AdamW(student.parameters(), lr=2.5e-5, weight_decay=0.0)
     rows = select(a.corpus, a.validation, a.limit, rng)
     data = pairs(rows, [*a.frontend, str(a.heads)], tiny.get(tiny.fingerprint(), a.device), max_tokens)
+    del rows
     if len(data) <= a.held_out:
         p.error("too few aligned examples to train and evaluate")
-    val, train = data[: a.held_out], data[a.held_out :]
 
     @torch.no_grad()
     def score():
@@ -278,26 +394,32 @@ def main():
             total = total + loss(teacher, student, batch, voices) * len(batch)
         return (total / len(val)).tolist()
 
-    before = score()
-    for step in range(1, a.steps + 1):
-        voices = torch.randint(teacher.speakers, (a.batch,), device=a.device)
-        optimizer.zero_grad(set_to_none=True)
-        errors = loss(teacher, student, rng.choices(train, k=a.batch), voices)
-        errors.sum().backward()
-        nn.utils.clip_grad_norm_(student.parameters(), 1.0, error_if_nonfinite=True)
-        optimizer.step()
-        if step % 500 == 0 or step == a.steps:
-            print(json.dumps(dict(step=step, relative_mse=errors.tolist())), flush=True)
+    if isinstance(teacher, Shared):
+        n_train = len(data) - a.held_out
+        before, after = fit_shared(teacher, student, optimizer, data, a, provenance)
+    else:
+        val, train = data[: a.held_out], data[a.held_out :]
+        before = score()
+        for step in range(1, a.steps + 1):
+            voices = torch.randint(teacher.speakers, (a.batch,), device=a.device)
+            optimizer.zero_grad(set_to_none=True)
+            errors = loss(teacher, student, rng.choices(train, k=a.batch), voices)
+            errors.sum().backward()
+            nn.utils.clip_grad_norm_(student.parameters(), 1.0, error_if_nonfinite=True)
+            optimizer.step()
+            if step % 500 == 0 or step == a.steps:
+                print(json.dumps(dict(step=step, relative_mse=errors.tolist())), flush=True)
+        n_train, after = len(train), score()
     report = dict(
         hints=False,
         bert=digest(tiny.root() / "model.safetensors"),
         heads_sha256=digest(a.heads),
         **provenance,
         steps=a.steps,
-        train=len(train),
-        held_out=len(val),
+        train=n_train,
+        held_out=a.held_out,
         before=before,
-        after=score(),
+        after=after,
     )
     print(json.dumps(report, allow_nan=False))
     state = {k: v.cpu().contiguous() for k, v in student.state_dict().items()}
