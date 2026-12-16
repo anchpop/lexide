@@ -1,4 +1,4 @@
-//! The prosody and acoustic checkpoints have separate text encoders.
+//! Shared speech encoder in v33; separate acoustic encoder only in v32.
 use super::{Weights, nn::*};
 
 fn embed(w: &Weights, prefix: &str, seq: &[[i64; 8]], d: usize) -> Vec<f32> {

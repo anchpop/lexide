@@ -1,4 +1,4 @@
-//! Frozen Pizza v20 decoder. Time-major features; excitation is generated at
+//! Pizza v20 and v33 decoder. Time-major features; excitation is generated at
 //! 24 kHz with the same phase and noise streams as CPU inference in PyTorch.
 use super::Weights;
 use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
@@ -9,14 +9,13 @@ const GEN: &str = "render.decoder.generator";
 pub(super) fn render(
     w: &Weights,
     seq: &[[i64; 8]],
-    bert: &[f32],
+    hidden: &[f32],
     speaker: usize,
     durations: &[usize],
     controls: &[f32],
     seed: u32,
 ) -> Vec<f32> {
-    let hidden = super::encode(w, "render", seq, bert, speaker);
-    let text = frame_text(w, seq, &hidden, durations);
+    let text = frame_text(w, seq, hidden, durations);
     let trunk = features(w, speaker, &text, controls);
     let (a, b) = filters(w, &trunk);
     let src = excitation(controls, seed);
