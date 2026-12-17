@@ -692,7 +692,7 @@ dependencies = [
 [[package]]
 name = "g2p-types"
 version = "0.5.1"
-source = "git+https://github.com/anchpop/g2p?rev=0034608e6ceb743b594696b58be702901edbf2bb#0034608e6ceb743b594696b58be702901edbf2bb"
+source = "git+https://github.com/anchpop/g2p?rev=be594c303c0e0cc626a9d26613349fbebafb136c#be594c303c0e0cc626a9d26613349fbebafb136c"
 dependencies = [
  "serde",
  "unicode-normalization",

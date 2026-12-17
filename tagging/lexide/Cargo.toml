@@ -33,7 +33,7 @@ required-features = ["local"]
 
 [dependencies]
 lexide-types = { path = "../lexide-types", version = "0.1.0" }
-g2p-types = { git = "https://github.com/anchpop/g2p", rev = "0034608e6ceb743b594696b58be702901edbf2bb" }
+g2p-types = { git = "https://github.com/anchpop/g2p", rev = "be594c303c0e0cc626a9d26613349fbebafb136c" }
 # Async runtime shared by the local and remote backends only.
 tokio = { version = "1.42", features = ["full"], optional = true }
 # Core dependencies (serde also supports the always-available text types).
