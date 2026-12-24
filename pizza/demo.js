@@ -1,4 +1,4 @@
-import {loadVoice} from './v32-int8/index.js'
+import {loadVoice} from './v35-int8/index.js'
 import {loadEspeak} from './espeak-ng/index.mjs'
 
 const el = id => document.getElementById(id)
@@ -103,7 +103,7 @@ el('demo').onsubmit = event => {
   listen(speak, async () => {
     // English has an instant sample while its first local reading is being prepared.
     if (current.language === 'eng' && text === current.text && !current.sample) {
-      return context.decodeAudioData(await (await read('./clips/default.mp3?v=32-int8')).arrayBuffer())
+      return context.decodeAudioData(await (await read('./clips/default.mp3?v=35')).arrayBuffer())
     }
     const {samples, sampleRate} = text === current.text && current.sample
       ? current.sample : await synthesize(await prepare(current), text)
@@ -134,7 +134,7 @@ function prepare(choice) {
 }
 
 async function chart() {
-  const models = await (await read('./speeds.json?v=32-bench')).json()
+  const models = await (await read('./speeds.json?v=35')).json()
   const max = Math.max(...models.map(model => model.speed))
   for (const {name, id, speed} of models) {
     const label = document.createElement(id === 'pizza' ? 'strong' : 'span')
@@ -143,7 +143,7 @@ async function chart() {
     button.textContent = 'Play'
     button.setAttribute('aria-label', name + ' audio sample')
     button.onclick = () => listen(button, async () => {
-      const response = await read('./clips/' + id + '.mp3?v=32-bench')
+      const response = await read('./clips/' + id + '.mp3?v=35')
       return context.decodeAudioData(await response.arrayBuffer())
     })
     const track = document.createElement('div')
