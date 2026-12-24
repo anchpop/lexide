@@ -32,6 +32,9 @@ class Renderer(nn.Module):
         super().__init__()
         c = self.config = Config(speakers=tuple(speakers), f0_min=25.0)
         self.bridge = nn.Sequential(nn.LayerNorm(c.channels), nn.Linear(c.channels, c.channels))
+        # The shared encoder was trained for prosody and blurs some phones ("reborn" -> "reboin"): name the phone directly.
+        self.phone = nn.Embedding(c.vocab_size, c.channels)
+        nn.init.zeros_(self.phone.weight)
         self.frame_place = nn.Linear(2, c.channels)
         self.register_buffer("phone_tokens", PHONE_TABLE.clone(), persistent=False)
         self.style = nn.Parameter(torch.randn(len(speakers), c.style_dim) * 0.1)
@@ -49,7 +52,7 @@ class Renderer(nn.Module):
         pos = (frame - end.gather(1, index) + length + 0.5) / length
         place = torch.stack((2 * pos - 1, length.log1p() / 4), -1)
         place = place * self.phone_tokens[tokens].gather(1, index)[..., None]
-        return self.bridge(hidden).gather(1, index[..., None].expand(-1, -1, hidden.size(-1))) + self.frame_place(place)
+        return (self.bridge(hidden) + self.phone(tokens)).gather(1, index[..., None].expand(-1, -1, hidden.size(-1))) + self.frame_place(place)
 
     def forward(self, hidden, tokens, durations, controls, speakers, seed=0):
         """Synthesize an unpadded batch. The excitation noise stream uses PyTorch's RNG."""
@@ -69,6 +72,10 @@ def load_renderer(path, codec):
     model = Renderer(state["speakers"])
     model.load_state_dict(state["model"])
     return model.eval()
+
+
+# All updates: reconstruction alone first, then adversarial. The adversarial ones take about 1.2 s each on an RTX 5070 Ti.
+RECON, TOTAL = 12000, 20000
 
 
 def schedule(step, recon):
@@ -114,7 +121,7 @@ def main():
     device = torch.device(args.device)
     out = args.output
     out.mkdir(parents=True, exist_ok=True)
-    recon, total = (2, 4) if args.smoke else (12000, 28000)
+    recon, total = (2, 4) if args.smoke else (RECON, TOTAL)
     size, window_size = (2, 64) if args.smoke and not args.smoke_full else (16, 192)
     manifest_path = args.data.parent / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
@@ -171,7 +178,7 @@ def main():
     mel = PhonationMel(c.sample_rate).to(device)
     window = torch.hann_window(512, device=device)
     recipe = dict(
-        arm="v33",
+        arm="v33+phone",
         codec_sha256=digest(args.codec),
         data_sha256=manifest["splits"]["train"]["sha256"],
         speakers=speakers,

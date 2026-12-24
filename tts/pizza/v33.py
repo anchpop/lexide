@@ -103,7 +103,7 @@ class Flat:
 def cache(rows, codec, predictor, device):
     """Only the predictor sees posterior targets. Corrector gets free-running predictions."""
     if predictor is None:
-        word = Flat(rows, "spelling", 737, device)
+        word = Flat(rows, "spelling", 609 + tiny.WIDTH, device)
         token = Flat(rows, "tokens", 259, device)
         frame = Flat(rows, "controls", 4, device)
     else:

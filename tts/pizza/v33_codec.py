@@ -5,6 +5,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 from .model import gather
+from .tiny import WIDTH
 
 SLOTS = 32
 
@@ -97,13 +98,13 @@ class Codec(nn.Module):
         nn.init.zeros_(self.logvar.weight)
         nn.init.zeros_(self.logvar.bias)
 
-        self.bert = nn.Sequential(nn.LayerNorm(128), nn.Linear(128, d))
+        self.bert = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, d))
         self.predict = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, d), nn.SiLU(), nn.Linear(d, 64))
         nn.init.normal_(self.predict[-1].weight, std=0.005)
         nn.init.zeros_(self.predict[-1].bias)
 
     def condition(self, h, s, seq, nwords, features):
-        assert features.shape == (len(seq), nwords, 128)
+        assert features.shape == (len(seq), nwords, WIDTH)
         keep = seq[..., 0] != 0
         phone = seq[..., 1] >= 0
         # Attach all boundaries to preceding word; BOS to word zero.

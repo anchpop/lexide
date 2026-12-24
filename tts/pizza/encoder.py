@@ -26,6 +26,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from .text import LEXICAL, SYMBOL_TO_ID, UNK, frontend_fingerprint, tokenize
+from .tiny import WIDTH
 
 SPELLING = 32               # bytes kept of each word
 HIDDEN_WORD = 257           # the first spelling byte of a masked word
@@ -86,7 +87,7 @@ class TextEncoder(nn.Module):
         self.byte = nn.Embedding(258, 32, padding_idx=0)
         self.spelling = nn.Conv1d(32, 128, 3, padding=1)
         self.word_block = Block(128, 384)
-        self.tiny = nn.Linear(128, 128, bias=False) if tiny else None
+        self.tiny = nn.Linear(WIDTH, 128, bias=False) if tiny else None
         self.fuse = nn.Linear(128, 256, bias=False)
         self.a, self.b = Block(256, 1024), Block(256, 1024)
         self.acoustic = nn.Conv1d(256, channels, 1)
@@ -98,8 +99,8 @@ class TextEncoder(nn.Module):
         y = self.spelling(y).relu().masked_fill(~spelling.reshape(b * n, 1, c).bool(), 0).amax(-1)
         y = y.reshape(b, n, -1)
         if self.tiny is not None:
-            if features is None or features.shape != y.shape:
-                raise ValueError('expected BERT features [batch, words, 128]')
+            if features is None or features.shape != (b, n, WIDTH):
+                raise ValueError('expected BERT features [batch, words, WIDTH]')
             y = y + self.tiny(features)
         return self.word_block(positioned(y), spelling.any(-1))
 

@@ -1,4 +1,4 @@
-"""Frozen BERT-Tiny features for the Yap side of encoder training.
+"""Frozen word features of the one small BERT that every text-reading part of the model shares.
 
 Use PIZZA_TINY for a local Hugging Face checkpoint; persist its identity, not a
 machine-specific path. The public student's actual inputs come from the runtime.
@@ -12,6 +12,9 @@ from pathlib import Path
 import torch
 
 from .text import PUNCTUATION, SYMBOLS
+
+LAYERS = (2, 3)  # each layer-normalized, concatenated
+WIDTH = 512
 
 
 def root():
@@ -52,8 +55,8 @@ class Tiny:
         self.tokenizer = BertTokenizerFast.from_pretrained(path, local_files_only=True)
         self.model = BertModel.from_pretrained(path, local_files_only=True, add_pooling_layer=False)
         self.model.to(device).eval().requires_grad_(False)
-        if self.model.config.hidden_size != 128:
-            raise ValueError("expected 128-dimensional BERT-Tiny")
+        if self.model.config.hidden_size * len(LAYERS) != WIDTH:
+            raise ValueError("unexpected BERT width")
 
     @torch.no_grad()
     def encode(self, items):
@@ -71,7 +74,8 @@ class Tiny:
         if int((count > 0).sum()) != sum(len(item[0]) for item in items):
             raise ValueError("empty wordpiece alignment")
         pool = (mask.float() / count.clamp_min(1)).to(self.model.device)
-        hidden = self.model(**inputs.to(self.model.device)).last_hidden_state
+        states = self.model(**inputs.to(self.model.device), output_hidden_states=True).hidden_states
+        hidden = torch.cat([torch.nn.functional.layer_norm(states[k].float(), states[k].shape[-1:]) for k in LAYERS], -1)
         return pool @ hidden
 
 

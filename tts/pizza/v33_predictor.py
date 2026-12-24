@@ -5,6 +5,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from .encoder import positioned
+from .tiny import WIDTH
 from .v33_codec import unwarp
 
 
@@ -39,7 +40,7 @@ class Generator(nn.Module):
     def __init__(self, d=192):
         super().__init__()
         self.text = nn.Sequential(nn.LayerNorm(512), nn.Linear(512, d))
-        self.bert = nn.Sequential(nn.LayerNorm(128), nn.Linear(128, d))
+        self.bert = nn.Sequential(nn.LayerNorm(WIDTH), nn.Linear(WIDTH, d))
         self.local = nn.Linear(65, d)
         self.blocks = nn.ModuleList(Block(d) for _ in range(4))
         self.head = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, 32))
@@ -69,7 +70,7 @@ def average(x, mask):
 
 def objective(model, decoder, data, ids):
     (w, keep), (t, live), (c, real) = [table.get(ids) for table in data]
-    target, ctx = w.split([32, 705], -1)
+    target, ctx = w.split([32, 577 + WIDTH], -1)
     pred = model(ctx, keep)
     latent = average((pred - target).square().mean(-1), keep)
     # Same prior parameterization as generator.generate; no teacher z input.

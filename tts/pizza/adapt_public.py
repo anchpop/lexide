@@ -96,7 +96,7 @@ def pairs(rows, command, bert, max_tokens):
             features = torch.tensor(response["features"], dtype=torch.float32)
             if (
                 [w or "" for w in student.words] != [w or "" for w in response["words"]]
-                or features.shape != (len(student.words), 128)
+                or features.shape != (len(student.words), tiny.WIDTH)
                 or not torch.isfinite(features).all()
             ):
                 raise ValueError("runtime and training word/feature alignment differ")
@@ -130,7 +130,7 @@ class RenderEncoder(nn.Module):
         add_lexical_embeddings(self, 192)
         self.voices = nn.Embedding(speakers, 192)
         self.encoder = Stack(c, 4)
-        self.tiny = nn.Linear(128, 192, bias=False)
+        self.tiny = nn.Linear(tiny.WIDTH, 192, bias=False)
         nn.init.zeros_(self.tiny.weight)
 
     def forward(self, tokens, lexical, owner, features, speakers):

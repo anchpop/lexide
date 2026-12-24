@@ -71,7 +71,7 @@ class Fresh(unittest.TestCase):
         fresh = encoder.TextEncoder(len(SYMBOLS), 192, tiny=True)
         self.assertEqual(fresh.load_state_dict(legacy.state_dict(), strict=False).missing_keys, ["tiny.weight"])
         spelling = torch.tensor([[encoder.word_bytes("read")]])
-        torch.testing.assert_close(legacy.word_states(spelling), fresh.word_states(spelling, torch.zeros(1, 1, 128)))
+        torch.testing.assert_close(legacy.word_states(spelling), fresh.word_states(spelling, torch.zeros(1, 1, tiny.WIDTH)))
         with self.assertRaises(ValueError):
             fresh.word_states(spelling)
 
@@ -81,7 +81,7 @@ class Fresh(unittest.TestCase):
         gen = Generator().eval()
         p = tokenize(example("read", "ɹ ˈɛ d")["grams"])
         items = [torch.tensor([x]) for x in (p.ids, p.lexical(), p.word, [encoder.word_bytes("read")])]
-        inputs = [*items, torch.randn(1, 1, 128), torch.tensor([0])]
+        inputs = [*items, torch.randn(1, 1, tiny.WIDTH), torch.tensor([0])]
         with patch.object(model.encoder, "forward", wraps=model.encoder.forward) as call:
             h, d, c = v33.predict(model, gen, inputs)
             self.assertEqual(call.call_count, 1)

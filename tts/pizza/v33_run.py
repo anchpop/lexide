@@ -17,6 +17,7 @@ from . import tiny
 from .text import LANGUAGE, frontend_fingerprint
 from .v33 import SCHEDULE
 from .v33_data import digest
+from .v33_renderer import TOTAL as RENDERER_STEPS
 
 
 def invoke(*command):
@@ -100,7 +101,7 @@ def train(args, data, out):
         final = (
             (4 if stage == "renderer" else 2)
             if args.smoke
-            else (10000 if stage == "encoder" else 28000 if stage == "renderer" else SCHEDULE[stage][0])
+            else (10000 if stage == "encoder" else RENDERER_STEPS if stage == "renderer" else SCHEDULE[stage][0])
         )
         done = False
         if path.exists():
@@ -157,6 +158,8 @@ def train(args, data, out):
 
 
 def publish(args, data, out):
+    if tiny.WIDTH != 128:
+        raise NotImplementedError("the Rust runtime and the exporter still expect BERT-Tiny's 128 features")
     if not (args.yap and args.labels and args.espeak):
         raise ValueError("public adaptation requires --yap, --labels and --espeak")
     export = [
