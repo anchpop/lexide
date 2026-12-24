@@ -1,0 +1,13 @@
+Pizza v35 — English
+
+This bundle incorporates weights and vocabulary derived from Google's BERT-Mini
+(bert_uncased_L-4_H-256_A-4), licensed under Apache License 2.0.
+https://huggingface.co/google/bert_uncased_L-4_H-256_A-4
+
+The weights have been modified: the encoder keeps the first three layers, was
+further trained to predict speech prosody, and stores its word table as two
+smaller factors. The selected inference tensors and the vocabulary have been
+repackaged as part of the Pizza speech model. See LICENSE-BERT.txt for the
+license applicable to the BERT components.
+
+The 8-bit distribution uses block quantization for eligible weights.
