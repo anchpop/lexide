@@ -1,2 +1,2 @@
-export const wasmHash = '2579dc6047aaf4999b1a67a406e455f49cbfd4b0adcc2343a3e825c58bdbf64e'
+export const wasmHash = '73d8d560cb0f1c9b5534e8e4a38a516b21290b8b2e2bb51b3193fb5eb1659d97'
 export const legacyVoiceBase = new URL("../lexide-speech/voices/", import.meta.url)
