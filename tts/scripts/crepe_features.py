@@ -10,6 +10,7 @@ from pathlib import Path
 import torch
 
 from pizza.config import Config
+from pizza import filter_reports
 from pizza.crepe_pitch import track
 
 
@@ -59,7 +60,8 @@ def main():
                 stream.write(json.dumps({**row, "annotation": annotation}, ensure_ascii=False) + "\n")
         manifest.with_suffix(".tmp").replace(manifest)
     (args.output / "rejected.jsonl").write_bytes((args.source / "rejected.jsonl").read_bytes())
-    (args.output / "annotations.json").write_text(json.dumps(dict(fingerprint=annotation, complete=True, acoustic_root=".")))
+    selection = filter_reports.propagate(args.source, args.output, metadata)
+    filter_reports.complete(args.output, dict(fingerprint=annotation, complete=True, acoustic_root=".", **selection))
 
 
 if __name__ == "__main__":

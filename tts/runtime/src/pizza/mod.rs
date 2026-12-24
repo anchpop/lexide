@@ -1,7 +1,8 @@
-//! Pizza v32. A single utterance per call, with no implicit padding,
-//! phoneme overrides, delivery samples or post-hoc prosody repair.
+//! Pizza v32 and v33. A single utterance per call, with no implicit padding,
+//! hand-written pronunciation rules, delivery samples or post-hoc prosody repair.
 mod bert;
 mod encoder;
+mod heteronyms;
 mod nn;
 mod prosody;
 mod render;
@@ -124,12 +125,13 @@ impl Weights {
     }
 }
 
-/// English Pizza v32 weights, tokenizers and deterministic performance model.
+/// English Pizza v32 or v33 weights, tokenizers and deterministic performance model.
 pub struct PizzaVoice {
     pub sample_rate: u32,
     pub speakers: Vec<String>,
     pub espeak: crate::Espeak,
     frontend: tokenize::Frontend,
+    heads: Option<heteronyms::Heads>,
     weights: Weights,
 }
 
@@ -143,7 +145,8 @@ pub struct PizzaOptions {
 
 impl PizzaVoice {
     pub fn load(bundle: &[u8]) -> Result<Self, String> {
-        let weights = Weights::load(bundle)?;
+        let mut weights = Weights::load(bundle)?;
+        let heads = weights.manifest["heteronyms"].take();
         let m = &weights.manifest;
         if m["frontend"]["language"] != "eng"
             || m["sampleRate"] != 24000
@@ -156,11 +159,22 @@ impl PizzaVoice {
         }
         let speakers: Vec<String> =
             serde_json::from_value(m["speakers"].clone()).map_err(|e| e.to_string())?;
+        let shared = m["sharedEncoder"] == true;
         if speakers.len() != 6
-            || !weights.tensors.contains_key("render.tokens.weight")
+            || (shared
+                && (!weights.tensors.contains_key("encoder.tiny.weight")
+                    || !weights.tensors.contains_key("render.bridge.1.weight")))
+            || (!shared && !weights.tensors.contains_key("render.tokens.weight"))
             || !weights.tensors.contains_key("fix.phone.weight")
         {
             return Err("incomplete Pizza voice".into());
+        }
+        for (key, width) in [("encoder.tiny.weight", 128), ("render.tiny.weight", 192)] {
+            if let Some(weight) = weights.tensors.get(key)
+                && weight.shape != [width, 128]
+            {
+                return Err(format!("invalid BERT projection {key}"));
+            }
         }
         let frontend = tokenize::Frontend::new(m)?;
         let spec = serde_json::from_value(m["espeak"].clone()).map_err(|e| e.to_string())?;
@@ -169,6 +183,11 @@ impl PizzaVoice {
             sample_rate: 24000,
             speakers,
             espeak,
+            heads: if heads.is_null() {
+                None
+            } else {
+                Some(heteronyms::Heads::load(heads, "eng", &frontend)?)
+            },
             frontend,
             weights,
         })
@@ -176,6 +195,16 @@ impl PizzaVoice {
     pub fn speak(
         &self,
         grams: &[crate::Gram],
+        options: &PizzaOptions,
+    ) -> Result<crate::Audio, String> {
+        let input = self.frontend.prepare(grams)?;
+        let features = bert::features(&self.weights, &input);
+        self.synthesize(input, &features, options)
+    }
+    fn synthesize(
+        &self,
+        input: Input,
+        features: &[f32],
         options: &PizzaOptions,
     ) -> Result<crate::Audio, String> {
         let speaker = match &options.speaker {
@@ -186,15 +215,23 @@ impl PizzaVoice {
                 .position(|s| s == name)
                 .ok_or_else(|| format!("no speaker {name}"))?,
         };
-        let input = self.frontend.prepare(grams)?;
+
         if input.seq.len() > 512 {
             return Err("utterance exceeds the voice token limit".into());
         }
-        let (durations, controls) = prosody::infer(&self.weights, &input, speaker, 3000)?;
+        let hidden = encoder::text(&self.weights, &input.seq, &input.words, features);
+        let (durations, controls) =
+            prosody::infer(&self.weights, &input, &hidden, features, speaker, 3000)?;
+        // v33 trains only a small acoustic bridge on the same frozen speech states.
+        let acoustic = if self.weights.manifest["sharedEncoder"] == true {
+            self.weights.normalized("render.bridge", &hidden)
+        } else {
+            encode(&self.weights, "render", &input.seq, features, speaker)
+        };
         let samples = render::render(
             &self.weights,
             &input.seq,
-            &input.words,
+            &acoustic,
             speaker,
             &durations,
             &controls,
@@ -255,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires exported v32 bundle and v20 PyTorch reference"]
+    #[ignore = "requires exported bundle and corresponding PyTorch reference"]
     fn waveform_parity() {
         let read = |key| std::fs::read(std::env::var(key).unwrap()).unwrap();
         let voice = PizzaVoice::load(&read("PIZZA_WEIGHTS")).unwrap();

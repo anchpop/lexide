@@ -14,6 +14,7 @@ import torch
 from parselmouth.praat import call
 from scipy.ndimage import median_filter, minimum_filter1d
 from scipy.signal import resample_poly
+from pizza import filter_reports
 from pizza.text import ALWAYS_VOICED, SONORANTS, SYMBOL_TO_ID, SYMBOLS, VOWELS
 
 HOP = 256 / 24000
@@ -311,9 +312,9 @@ def main():
                 peak = max(peak, jump)
         (args.output / f"{split}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
         print(split, dict(counts), "max seam semitones", peak)
-    (args.output / "annotations.json").write_text(
-        json.dumps({**metadata, "acoustic_root": os.path.relpath(root, args.output)})
-    )
+    selection = filter_reports.propagate(args.features, args.output, metadata)
+    metadata.pop("label_root", None)  # new sidecars live beside these manifests
+    filter_reports.complete(args.output, {**metadata, **selection, "acoustic_root": os.path.relpath(root, args.output)})
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """The text encoder and its masked word and phone pretraining on text alone.
 
-    python -m pizza.encoder prepare data/eng_sentences.jsonl /path/to/yap/tts_sentences.jsonl \\
+    python -m pizza.encoder prepare /path/to/yap/tts_sentences.jsonl data/eng_sentences.jsonl \\
         --validation features/eng_labels/validation.jsonl --output features/eng_text.pkl
     python -m pizza.encoder train features/eng_text.pkl runs/encoder
 
@@ -12,6 +12,7 @@ summarized by a byte convolution and one attention block over the words). Pretra
 
 import argparse
 from collections import Counter
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -78,23 +79,29 @@ class TextEncoder(nn.Module):
     """tokens [B, N], lexical [B, N, len(LEXICAL)], owner [B, N] (each phone's word, -1 for other tokens, as
     ``pizza.text.tokenize`` numbers them) and spelling [B, W, SPELLING] (``word_bytes``) -> [B, N, ``channels``]."""
 
-    def __init__(self, vocab_size, channels):
+    def __init__(self, vocab_size, channels, tiny=False):
         super().__init__()
         self.tokens = nn.Embedding(vocab_size, 256, padding_idx=0)
         add_lexical_embeddings(self, 256)
         self.byte = nn.Embedding(258, 32, padding_idx=0)
         self.spelling = nn.Conv1d(32, 128, 3, padding=1)
         self.word_block = Block(128, 384)
+        self.tiny = nn.Linear(128, 128, bias=False) if tiny else None
         self.fuse = nn.Linear(128, 256, bias=False)
         self.a, self.b = Block(256, 1024), Block(256, 1024)
         self.acoustic = nn.Conv1d(256, channels, 1)
         self.convs = nn.ModuleList(nn.ModuleList([nn.Conv1d(channels, channels, 3, padding=1) for _ in range(2)]) for _ in range(4))
 
-    def word_states(self, spelling):
+    def word_states(self, spelling, features=None):
         b, n, c = spelling.shape
         y = self.byte(spelling).reshape(b * n, c, -1).transpose(1, 2)
         y = self.spelling(y).relu().masked_fill(~spelling.reshape(b * n, 1, c).bool(), 0).amax(-1)
-        return self.word_block(positioned(y.reshape(b, n, -1)), spelling.any(-1))
+        y = y.reshape(b, n, -1)
+        if self.tiny is not None:
+            if features is None or features.shape != y.shape:
+                raise ValueError('expected BERT features [batch, words, 128]')
+            y = y + self.tiny(features)
+        return self.word_block(positioned(y), spelling.any(-1))
 
     def phone_states(self, tokens, lexical, owner, words):
         keep = tokens != 0
@@ -108,8 +115,8 @@ class TextEncoder(nn.Module):
             x = (x + conv2(conv1(x).relu() * mask)).relu() * mask
         return x.transpose(1, 2)
 
-    def forward(self, tokens, lexical, owner, spelling):
-        return self.phone_states(tokens, lexical, owner, self.word_states(spelling))
+    def forward(self, tokens, lexical, owner, spelling, features=None):
+        return self.phone_states(tokens, lexical, owner, self.word_states(spelling, features))
 
 
 def normalized(text):
@@ -118,9 +125,9 @@ def normalized(text):
 
 def prepare(args):
     """Sentences (rows with ``text`` and ``grams``), deduplicated by their letters; those whose text a speech
-    validation manifest has are the validation split."""
+    validation manifest has are the validation split. First accepted reading wins: put the current Yap export first."""
     held_out = {normalized(json.loads(line)["text"]) for path in args.validation for line in open(path, encoding="utf-8")}
-    vocabulary, seen, splits = {}, set(), {"train": [], "validation": []}
+    vocabulary, seen, splits = {None: 0}, set(), {"train": [], "validation": []}
     for path in args.sentences:
         for line in open(path, encoding="utf-8"):
             row = json.loads(line)
@@ -157,23 +164,24 @@ def collate(rows, device):
 
 
 class Pretraining(nn.Module):
-    def __init__(self, vocab_size, channels, classes):
+    def __init__(self, vocab_size, channels, classes, tiny=False):
         super().__init__()
-        self.encoder = TextEncoder(vocab_size, channels)
+        self.encoder = TextEncoder(vocab_size, channels, tiny)
         self.phone = nn.Linear(channels, vocab_size)
         self.word = nn.Linear(128, classes)
 
-    def objective(self, batch, spellings, word_class):
+    def objective(self, batch, spellings, word_class, features=None, hide=None):
         """Masked phone and word cross-entropies, and per head [correct, targets, masked] counts."""
         ids, tokens, owner, lexical = batch
-        hide = (torch.rand_like(ids, dtype=torch.float) < 0.17) & (ids != 0)
+        if hide is None:
+            hide = (torch.rand_like(ids, dtype=torch.float) < 0.17) & (ids != 0)
         spelling = spellings[ids].masked_fill(hide[:, :, None], 0)
         spelling[:, :, 0].masked_fill_(hide, HIDDEN_WORD)
         mask = (hide.gather(1, owner.clamp_min(0)) | (torch.rand_like(tokens, dtype=torch.float) < 0.10)) & (owner >= 0)
         lexical = lexical.masked_fill(mask[:, :, None], 0)
         # Each optional column (part of speech, rarity, boundary) is dropped for 15% of the sentences.
         lexical[:, :, 3:] *= torch.rand((len(ids), 1, len(LEXICAL) - 3), device=ids.device) >= 0.15
-        words = self.encoder.word_states(spelling)
+        words = self.encoder.word_states(spelling, features)
         phones = self.encoder.phone_states(tokens.masked_fill(mask, SYMBOL_TO_ID[UNK]), lexical, owner, words)
         losses, counts = [], []
         for head, states, targets, select in ((self.phone, phones, tokens, mask), (self.word, words, word_class[ids], hide)):
@@ -190,25 +198,46 @@ def train(args):
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
     with open(args.corpus, "rb") as f:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: f.read(1048576), b""):
+            digest.update(chunk)
+        f.seek(0)
         corpus = pickle.load(f)
     if corpus["frontend"] != frontend_fingerprint():
         raise ValueError(f"{args.corpus} was prepared by another front end; prepare it again")
-    spellings = torch.tensor([word_bytes(w) for w in corpus["words"]], device="cuda")
+    spellings = torch.tensor([word_bytes(w) for w in corpus["words"]], device=args.device)
     word_class = torch.full((len(corpus["words"]),), -100, dtype=torch.long)
     for j, (word, _) in enumerate(Counter(i for words, _ in corpus["train"] for i in words).most_common(args.classes)):
         word_class[word] = j
-    word_class = word_class.cuda()
+    word_class = word_class.to(args.device)
     c = Config()
-    model = Pretraining(c.vocab_size, c.channels, args.classes).cuda()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate, fused=True)
+    from . import tiny
+    identity = tiny.fingerprint() if args.tiny else ''
+    bert = tiny.get(identity, args.device) if identity else None
+    model = Pretraining(c.vocab_size, c.channels, args.classes, bool(identity)).to(args.device)
+
+    def objective(rows):
+        batch = collate(rows, args.device)
+        features = hide = None
+        if bert is not None:
+            # Replace whole hidden words before contextualization: zeroing just
+            # their pooled outputs would leak the answers through neighbours.
+            hide = torch.rand(batch[0].shape) < 0.17
+            items = [([corpus['words'][i] for i in ids], seq[:, 0], seq[:, 1], mask)
+                     for (ids, seq), mask in zip(rows, hide)]
+            features = bert.encode(items)
+            hide = hide.to(args.device) & (batch[0] != 0)
+        return model.objective(batch, spellings, word_class, features, hide)
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate, fused=args.device.startswith("cuda"))
     args.output.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     for step in range(1, args.steps + 1):
-        batch = collate([corpus["train"][i] for i in rng.integers(len(corpus["train"]), size=args.batch)], "cuda")
+        rows = [corpus["train"][i] for i in rng.integers(len(corpus["train"]), size=args.batch)]
         optimizer.param_groups[0]["lr"] = args.learning_rate * min(step / 250, 1) * (0.15 + 0.85 * (1 + math.cos(math.pi * step / args.steps)) / 2)
         optimizer.zero_grad(set_to_none=True)
-        with torch.autocast("cuda", torch.bfloat16):
-            loss, _ = model.objective(batch, spellings, word_class)
+        with torch.autocast("cuda", torch.bfloat16, enabled=args.device.startswith("cuda")):
+            loss, _ = objective(rows)
         loss.backward()
         nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
         optimizer.step()
@@ -216,15 +245,16 @@ def train(args):
             print(json.dumps(dict(step=step, loss=loss.item(), seconds=time.monotonic() - start)), flush=True)
         if step % 1000 == 0 or step == args.steps:
             partial = args.output / "encoder.tmp"
-            torch.save({"encoder": model.encoder.state_dict(), "frontend": frontend_fingerprint(), "step": step}, partial)
+            torch.save({"encoder": model.encoder.state_dict(), "tiny_sha256": identity, "corpus_sha256": digest.hexdigest(),
+                        "frontend": frontend_fingerprint(), "step": step}, partial)
             partial.replace(args.output / "encoder.pt")
     model.eval()
     torch.manual_seed(args.seed + 1)
-    counts = torch.zeros(6, device="cuda", dtype=torch.long)
+    counts = torch.zeros(6, device=args.device, dtype=torch.long)
     validation = corpus["validation"]
-    with torch.no_grad(), torch.autocast("cuda", torch.bfloat16):
+    with torch.no_grad(), torch.autocast("cuda", torch.bfloat16, enabled=args.device.startswith("cuda")):
         for i in range(0, len(validation), args.batch):
-            counts += model.objective(collate(validation[i:i + args.batch], "cuda"), spellings, word_class)[1]
+            counts += objective(validation[i:i + args.batch])[1]
     phone, word = counts[:3].tolist(), counts[3:].tolist()
     print(json.dumps(dict(masked_phone_accuracy=phone[0] / max(phone[1], 1), masked_word_accuracy=word[0] / max(word[1], 1))))
 
@@ -241,6 +271,8 @@ def main():
     t = commands.add_parser("train")
     t.add_argument("corpus", type=Path)
     t.add_argument("output", type=Path)
+    t.add_argument("--tiny", action="store_true", help="use frozen PIZZA_TINY word features")
+    t.add_argument("--device", default="cuda")
     t.add_argument("--steps", type=int, default=40000)
     t.add_argument("--batch", type=int, default=32)
     t.add_argument("--learning-rate", type=float, default=4e-4)

@@ -1,5 +1,5 @@
 //! v29a conditional codec, v29d deterministic predictor, v32 corrector.
-use super::{Input, Weights, encoder, nn::*};
+use super::{Input, Weights, nn::*};
 
 const WIDTH: usize = 256;
 struct Context {
@@ -8,7 +8,7 @@ struct Context {
     counts: Vec<usize>,
 }
 
-fn condition(w: &Weights, input: &Input, speaker: usize, features: &[f32]) -> Context {
+fn condition(w: &Weights, input: &Input, h: &[f32], speaker: usize, features: &[f32]) -> Context {
     // BOS belongs to word zero. A pause or punctuation belongs to the
     // previous word for codec pooling, but isn't a phone for timing.
     let mut counts = vec![0; input.words.len()];
@@ -40,8 +40,7 @@ fn condition(w: &Weights, input: &Input, speaker: usize, features: &[f32]) -> Co
             f32::from(t[0] == 1),
         ]);
     }
-    let h = encoder::text(w, &input.seq, &input.words);
-    let mut tokens = w.normalized("codec.text", &h);
+    let mut tokens = w.normalized("codec.text", h);
     let style = w.normalized("codec.style", &w.row("style.weight", speaker)[..16]);
     let bert = w.normalized("codec.bert", features);
     let pos = w.project("codec.pos", &pos);
@@ -209,12 +208,13 @@ fn correct(w: &Weights, seq: &[[i64; 8]], speaker: usize, dur: &[usize], control
 pub(super) fn infer(
     w: &Weights,
     input: &Input,
+    h: &[f32],
+    features: &[f32],
     speaker: usize,
     limit: usize,
 ) -> Result<(Vec<usize>, Vec<f32>), String> {
-    let features = super::bert::features(w, input);
-    let c = condition(w, input, speaker, &features);
-    let z = predict(w, &c, &features);
+    let c = condition(w, input, h, speaker, features);
+    let z = predict(w, &c, features);
     let grid = decode(w, c, &z);
     let (durations, mut controls) = unwarp(w, &input.seq, &grid, limit)?;
     correct(w, &input.seq, speaker, &durations, &mut controls);
@@ -264,7 +264,8 @@ mod tests {
             assert_eq!(parsed.piece_owners, case.input.piece_owners);
             let input = &parsed;
             let features = crate::pizza::bert::features(w, input);
-            let c = condition(w, input, case.speaker, &features);
+            let h = crate::pizza::encoder::text(w, &input.seq, &input.words, &features);
+            let c = condition(w, input, &h, case.speaker, &features);
             let z = predict(w, &c, &features);
             let grid = decode(w, c, &z);
             let (dur, mut controls) = unwarp(w, &input.seq, &grid, 3000).unwrap();

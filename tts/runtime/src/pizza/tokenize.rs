@@ -32,8 +32,14 @@ impl Frontend {
                 return Err("duplicate BERT vocabulary entry".into());
             }
         }
+        // Default to true as on v32. Only a voice explicitly adapted to
+        // missing Yap metadata should zero POS, rarity and boundary hints.
+        let hints = match manifest.get("hints") {
+            None => true,
+            Some(value) => value.as_bool().ok_or("invalid Pizza hints flag")?,
+        };
         Ok(Self {
-            tokenizer: Tokenizer::new(spec, &columns, true)?,
+            tokenizer: Tokenizer::new(spec, &columns, hints)?,
             pieces: WordPiece::new(ids)?,
         })
     }
@@ -187,7 +193,10 @@ mod tests {
     use serde_json::json;
 
     fn frontend() -> Frontend {
-        Frontend::new(&json!({
+        Frontend::new(&spec()).unwrap()
+    }
+    fn spec() -> Value {
+        json!({
             "frontend": {
                 "version": 4, "symbolTable": ["<pad>","<bos>","<eos>","<sp>","!","a"],
                 "phones":["a"], "punctuation":["!"], "aliases":{}, "clitics":["'"],
@@ -196,8 +205,22 @@ mod tests {
             },
             "lexical":["stress","tone","accent","pos","rarity","boundary"],
             "bertVocab":["[UNK]","[CLS]","[SEP]","ca","##fe","'","s","!","a","中","文"]
-        }))
-        .unwrap()
+        })
+    }
+    #[test]
+    fn public_encoder_drops_only_training_hints() {
+        let mut manifest = spec();
+        manifest["hints"] = json!(false);
+        let grams = [gram(&["a", "a"], "ˈa # a")];
+        let rich = frontend().prepare(&grams).unwrap();
+        let plain = Frontend::new(&manifest).unwrap().prepare(&grams).unwrap();
+        assert_eq!(rich.piece_ids, plain.piece_ids);
+        assert_eq!(rich.seq.len(), plain.seq.len());
+        assert_eq!(rich.seq[1][2], 1);
+        for (a, b) in rich.seq.iter().zip(plain.seq) {
+            assert_eq!(a[..5], b[..5]);
+            assert_eq!(b[5..], [0; 3]);
+        }
     }
     fn gram(names: &[&str], phones: &str) -> Gram {
         Gram {

@@ -119,7 +119,7 @@ def reconstruction(model, text, controls, clean_pitch, state, style, real, mel, 
     g = model.decoder.generator
     features = model.decoder.features(text, controls[..., :3], style)
     source = g.excitation(model.frequency(controls[..., 0]), controls[..., 1], features, controls[..., 3],
-                          seed=torch.randint(32768, (len(controls), 1)))
+                          seed=torch.randint(32768, (len(controls), 1), device=controls.device))
     wave = g.render(features, style, source)
     perceptual, slm = slm_feature_loss(wave, real, c.sample_rate)
     convergence = mel(wave, real, state)

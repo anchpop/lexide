@@ -17,6 +17,8 @@ Per clip:
    lexide phonetizer's frame matrix (fetched by ``scripts/fetch_frames.py``),
    turned into per-token frame counts by ``pizza.align.assemble``.
 
+Local filtering defaults to high recall on train only. See scripts/FILTERING.md.
+
 Writes ``<output>/{train,validation}.jsonl`` (rows ``pizza.data.Dataset``
 reads, through ``pizza.labels``), ``rejected.jsonl``, ``annotations.json`` and ``features/<clip set>/<clip>.pt``.
 
@@ -31,7 +33,6 @@ import concurrent.futures
 import hashlib
 import json
 from pathlib import Path
-import unicodedata
 import zlib
 import numpy as np
 import soundfile as sf
@@ -39,6 +40,9 @@ import torch
 
 from .align import AlignmentSettings, align_utterance
 from .config import Config
+from . import filtering, filter_reports
+from .filtering import spelling
+from .frame_cache import load_frame
 from .prepare import extract
 from .text import LANGUAGE, PHONE_SET, UNK, frontend_fingerprint, lost_punctuation, spells, tokenize
 
@@ -91,27 +95,29 @@ class FrameMatrixRecognizer:
         return int((np.exp(self.matrix[np.arange(len(best)), best]) > 0.5)[starts].sum())
 
 
-def spelling(phone):
-    """A phone's letters without spelling choices: decomposed, without tie bars, glides of diphthongs as vowels."""
-    return unicodedata.normalize("NFD", phone).replace("͡", "").replace("i̯", "ɪ").replace("u̯", "ʊ")
-
-
 def build_one(job):
-    row, set_dir, output, config, reuse = job
+    row, set_dir, output, config, reuse, policy, cache, legacy = job
+    # Cache failures must abort, never silently shrink the training set.
+    record = load_frame(set_dir, row, LANGUAGE, cache, allow_legacy=legacy)
+    recognizer = FrameMatrixRecognizer(record)
     c = config
     try:
         if not spells(row["grams"], row["text"]):
             raise ValueError("the grams don't spell the recorded text")
         phonemized = tokenize(row["grams"])
         stored = next((p for p in (r / "features" / set_dir.name / f"{row['clip']}.pt" for r in reuse) if p.exists()), None)
-        if stored:
-            features = torch.load(stored, weights_only=True)
-        else:
-            wave, rate = sf.read(set_dir / row["wav"], dtype="float32")
-            if rate != c.sample_rate or wave.ndim != 1:
-                raise ValueError(f"expected mono {c.sample_rate} Hz audio, got {rate} Hz")
+        wave, rate = sf.read(set_dir / row["wav"], dtype="float32")
+        if rate != c.sample_rate or wave.ndim != 1:
+            raise ValueError(f"expected mono {c.sample_rate} Hz audio, got {rate} Hz")
+        features = torch.load(stored, weights_only=True) if stored else None
+        if features is not None:
+            # A set/clip ID is not a content hash. Regenerated takes need new features.
+            cached = features["wave"].numpy()
+            if (not np.array_equal(cached[:len(wave)], wave) or len(cached) - len(wave) >= c.hop
+                    or cached[len(wave):].any()):
+                features = None
+        if features is None:
             features = extract(wave, c)
-        recognizer = FrameMatrixRecognizer(json.loads((set_dir / "frames" / f"{row['clip']}.json").read_text()))
         durations, qc = align_utterance(recognizer, phonemized, features["wave"].numpy(), features["prosody"][:, 1].numpy(),
                                         c, AlignmentSettings())
         if qc["token_probability_mean"] < MIN_TOKEN_PROBABILITY or qc["weak_phone_fraction"] > MAX_WEAK_PHONE_FRACTION:
@@ -125,12 +131,15 @@ def build_one(job):
             raise ValueError("punctuation inside a gram is lost")
     except (ValueError, KeyError, FileNotFoundError) as error:
         return {"id": row["id"], "text": row["text"], "reason": str(error)}
+    local = None
+    if policy.profile != "legacy" and row["split"] == "train":
+        local = filtering.inspect(recognizer, record, phonemized.ids, phonemized.words, policy)
     path = Path("features") / set_dir.name / f"{row['clip']}.pt"
     torch.save(features, output / path)
     return {"id": row["id"], "split": row["split"], "path": str(path), "text": row["text"],
             "text_hash": hashlib.sha256(row["text"].strip().encode()).hexdigest(), "speaker": row["voice"].lower(),
             "role": row.get("role"), "tokens": list(phonemized.ids), "lexical": phonemized.lexical(), "words": list(phonemized.words),
-            "durations": durations, "frames": int(features["mel"].shape[0]), "qc": qc}
+            "durations": durations, "frames": int(features["mel"].shape[0]), "qc": qc, "_local": local}
 
 
 def main():
@@ -140,7 +149,11 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--reuse", type=Path, nargs="*", default=[], help="Earlier builds (outputs of this) to take acoustic features from")
+    filtering.arguments(parser)
     args = parser.parse_args()
+    policy = filtering.policy_from(args)
+    if args.output.exists() and any(args.output.iterdir()):
+        raise FileExistsError("choose a fresh output directory; never overwrite a dataset")
     c = Config(feature_version=3, f0_max=600.)
     roots = []
     for build in args.reuse:
@@ -156,7 +169,7 @@ def main():
             if row["language"] != LANGUAGE:
                 raise SystemExit(f"{clips} is {row['language']}, this build tokenizes {LANGUAGE} (set PIZZA_LANGUAGE)")
             # A sentence every voice reads has one clip per voice: the clip set names the row.
-            jobs.append(({**row, "id": f"{clips.name}/{row['id']}", "clip": row["id"]}, clips, args.output, c, roots))
+            jobs.append(({**row, "id": f"{clips.name}/{row['id']}", "clip": row["id"]}, clips, args.output, c, roots, policy, args.frame_cache, args.allow_legacy_frames))
     frontend = frontend_fingerprint()
     annotation = hashlib.sha256(json.dumps({"rows": [r["id"] for r, *_ in jobs], "frontend": frontend, "acoustic": c.acoustic_fingerprint,
                                             "alignment": AlignmentSettings().to_dict()}, sort_keys=True).encode()).hexdigest()
@@ -166,6 +179,17 @@ def main():
             (rejected if "reason" in result else accepted).append(result)
             if i % 1000 == 0:
                 print(f"{i}/{len(jobs)}: {len(rejected)} rejected", flush=True)
+    metadata = {}
+    if policy.profile != "legacy":
+        excluded, summary = filter_reports.publish(args.output, policy,
+            ((r, r["_local"]) for r in accepted if r["split"] == "train"))
+        metadata["filter"] = summary
+        for row in accepted:
+            if row["id"] in excluded:
+                rejected.append({"id": row["id"], "text": row["text"], "reason": ",".join(row["_local"]["reasons"])})
+        accepted = [r for r in accepted if r["id"] not in excluded]
+    for row in accepted:
+        row.pop("_local")
     for split in ("train", "validation"):
         with open(args.output / f"{split}.jsonl", "w", encoding="utf-8") as stream:
             for row in accepted:
@@ -175,8 +199,9 @@ def main():
     with open(args.output / "rejected.jsonl", "w", encoding="utf-8") as stream:
         for row in rejected:
             stream.write(json.dumps(row, ensure_ascii=False) + "\n")
-    (args.output / "annotations.json").write_text(json.dumps({"fingerprint": annotation, "complete": True,
-                                                              "acoustic_root": "."}, indent=1))
+    if "filter" in metadata:
+        metadata["filter"]["train_sha256"] = filter_reports.sha256(args.output / "train.jsonl")
+    filter_reports.complete(args.output, {"fingerprint": annotation, "complete": True, "acoustic_root": ".", **metadata})
     hours = sum(r["frames"] for r in accepted) * c.hop / c.sample_rate / 3600
     print(f"{len(accepted)} accepted ({hours:.2f} h), {len(rejected)} rejected")
     for voice in sorted({r["speaker"] for r in accepted}):

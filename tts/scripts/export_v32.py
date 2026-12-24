@@ -77,6 +77,28 @@ def merge(weights, manifest, renderer):
         manifest[key] = value
 
 
+def public_encoders(weights, manifest, path, heads_digest):
+    # This option operates on the verified F32 v32 teacher, never an int8 copy.
+    with safe_open(path, framework='pt') as f:
+        meta = json.loads(f.metadata()['manifest'])
+        if (meta['hints'] is not False or meta['bert'] != SHA256['bert']
+                or meta['heads_sha256'] != heads_digest
+                or meta['teacher_sha256'] != 'bf7ea26de68a842cd300ddf755550b1e1cbc0e3c0ddd774fa31c6963ed326d7e'):
+            raise ValueError('Public encoders do not match v32, BERT or the pronunciation heads')
+        prefixes = ('encoder.', 'render.tokens.', 'render.stress.', 'render.tone.', 'render.accent.',
+                    'render.pos.', 'render.rarity.', 'render.boundary.', 'render.voices.', 'render.encoder.')
+        shapes = {k: v.shape for k, v in weights.items() if k.startswith(prefixes)}
+        shapes.update({'encoder.tiny.weight': (128, 128), 'render.tiny.weight': (192, 128)})
+        if set(f.keys()) != set(shapes):
+            raise ValueError('Expected exactly both public encoders and their BERT projections')
+        for name, shape in shapes.items():
+            tensor = f.get_tensor(name)
+            if tensor.shape != shape:
+                raise ValueError(f'Invalid public encoder shape: {name}')
+            weights[name] = tensor
+    manifest.update(hints=False, publicEncoders=hashlib.sha256(path.read_bytes()).hexdigest())
+
+
 def quantize(weights):
     # Symmetric signed blocks, contiguous in storage order. Leave small tensors,
     # biases and normalization parameters untouched.
@@ -124,7 +146,11 @@ def main():
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--parity', type=Path, help='Optional JSON; requires reference models and validation data')
     p.add_argument('--int8', action='store_true', help='Store large weights as signed int8 blocks')
+    p.add_argument('--heteronyms', type=Path, help='English learned pronunciation heads JSON')
+    p.add_argument('--public-encoders', type=Path, help='Post-speech v32 encoder adaptation safetensors')
     args = p.parse_args()
+    if args.public_encoders and (not args.renderer or not args.heteronyms or args.parity):
+        p.error('--public-encoders requires --renderer and --heteronyms; --parity is teacher-only')
     root = args.research.resolve()
     os.environ['VOCA_LANGUAGE'] = 'eng'
     os.environ['LANGUAGE_CODE'] = 'eng'
@@ -135,6 +161,14 @@ def main():
     weights, manifest = collect(files)
     if args.renderer:
         merge(weights, manifest, args.renderer)
+    if args.heteronyms:
+        raw = args.heteronyms.read_bytes()
+        heads = json.loads(raw)
+        if heads['language'] != 'eng' or not isinstance(heads['heads'], dict):
+            raise ValueError('Expected English pronunciation heads')
+        manifest.update(heteronyms=heads, headsSha256=hashlib.sha256(raw).hexdigest())
+    if args.public_encoders:
+        public_encoders(weights, manifest, args.public_encoders, manifest['headsSha256'])
     if args.parity:
         from parity_v32 import fixtures
         fixtures(root, files, args.parity)

@@ -1,4 +1,4 @@
-//! The prosody and acoustic checkpoints have separate text encoders.
+//! Shared speech encoder in v33; separate acoustic encoder only in v32.
 use super::{Weights, nn::*};
 
 fn embed(w: &Weights, prefix: &str, seq: &[[i64; 8]], d: usize) -> Vec<f32> {
@@ -20,7 +20,7 @@ fn embed(w: &Weights, prefix: &str, seq: &[[i64; 8]], d: usize) -> Vec<f32> {
     x
 }
 
-pub(super) fn text(w: &Weights, seq: &[[i64; 8]], words: &[String]) -> Vec<f32> {
+pub(super) fn text(w: &Weights, seq: &[[i64; 8]], words: &[String], features: &[f32]) -> Vec<f32> {
     // Convolve each word separately to avoid bleeding across word edges.
     let mut states = vec![0.; 128 * words.len()];
     for (word, state) in words.iter().zip(states.chunks_exact_mut(128)) {
@@ -37,6 +37,11 @@ pub(super) fn text(w: &Weights, seq: &[[i64; 8]], words: &[String]) -> Vec<f32> 
                 *a = f32::max(*a, b);
             }
         }
+    }
+    // New public encoders share the same pooled BERT output as the prior.
+    // The original v32 encoders have neither projection.
+    if w.tensors.contains_key("encoder.tiny.weight") {
+        add(&mut states, &w.project("encoder.tiny", features));
     }
     positioned(&mut states, 128);
     // Match the original attention mask: preserve absolute positions, but
@@ -80,12 +85,12 @@ pub(super) fn text(w: &Weights, seq: &[[i64; 8]], words: &[String]) -> Vec<f32> 
     h
 }
 
-/// Frozen v20 renderer encoder: rotary attention and depthwise FFN.
+/// v20 renderer encoder: rotary attention and depthwise FFN.
 pub(super) fn encode(
     w: &Weights,
     prefix: &str,
     seq: &[[i64; 8]],
-    _words: &[String],
+    features: &[f32],
     speaker: usize,
 ) -> Vec<f32> {
     const D: usize = 192;
@@ -93,6 +98,16 @@ pub(super) fn encode(
     let voice = w.row(&format!("{prefix}.voices.weight"), speaker);
     for row in x.chunks_exact_mut(D) {
         add(row, voice);
+    }
+    // Use the raw word index, not the prosody pooling owner: BOS and
+    // punctuation have no word and must not inherit a neighbor's features.
+    if w.tensors.contains_key(&format!("{prefix}.tiny.weight")) {
+        let words = w.project(&format!("{prefix}.tiny"), features);
+        for (row, token) in x.chunks_exact_mut(D).zip(seq) {
+            if let Ok(index) = usize::try_from(token[1]) {
+                add(row, &words[index * D..][..D]);
+            }
+        }
     }
     for i in 0..4 {
         let p = format!("{prefix}.encoder.blocks.{i}");
@@ -135,4 +150,51 @@ pub(super) fn encode(
     }
     w.norm(&format!("{prefix}.encoder.norm"), &mut x, 1e-5);
     x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pizza::Weight;
+
+    #[test]
+    #[ignore = "requires original v32 weights"]
+    fn optional_word_projections() {
+        let bytes = std::fs::read(std::env::var("PIZZA_WEIGHTS").unwrap()).unwrap();
+        let mut w = Weights::load(&bytes).unwrap();
+        // Word 0 has no spelling, word 1 has two phones, punctuation is unowned.
+        let mut seq = [[1; 8]; 4];
+        seq[0][1] = -1;
+        seq[1][1] = 0;
+        let words = [String::new(), "go".into()];
+        let run = |w: &Weights, features: &[f32]| {
+            (
+                text(w, &seq, &words, features),
+                encode(w, "render", &seq, features, 0),
+            )
+        };
+        let mut features = [0.; 256];
+        let original = run(&w, &features);
+        for (key, width) in [("encoder.tiny.weight", 128), ("render.tiny.weight", 192)] {
+            let mut data = vec![0.; width * 128];
+            data[0] = 1.;
+            w.tensors.insert(
+                key.into(),
+                Weight {
+                    shape: vec![width, 128],
+                    data,
+                    packed: Default::default(),
+                },
+            );
+        }
+        assert_eq!(original, run(&w, &features));
+        features[0] = 1.;
+        let unknown = run(&w, &features);
+        assert_eq!(original.0, unknown.0);
+        assert_ne!(original.1, unknown.1);
+        features[128] = 1.;
+        let both = run(&w, &features);
+        assert_ne!(unknown.0, both.0);
+        assert_ne!(unknown.1, both.1);
+    }
 }

@@ -27,10 +27,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         ipa.push(String::from_utf8(output.stdout)?);
     }
-    let grams = voice.espeak.grams(&text, &ipa)?;
     let start = std::time::Instant::now();
-    let audio = voice.speak(
-        &grams,
+    let audio = voice.speak_text(
+        &text,
+        &ipa,
         &PizzaOptions {
             speaker: Some(speaker),
             ..Default::default()

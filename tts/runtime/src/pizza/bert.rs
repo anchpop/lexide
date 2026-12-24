@@ -53,9 +53,14 @@ pub(super) fn features(w: &Weights, input: &Input) -> Vec<f32> {
             counts[i as usize] += 1;
         }
     }
+    // v33 training uses the unrounded pooled states.
+    let half = w.manifest["sharedEncoder"] != true;
     for (row, n) in out.chunks_exact_mut(D).zip(counts) {
         for a in row {
-            *a = cached(*a / n as f32);
+            *a /= n as f32;
+            if half {
+                *a = cached(*a);
+            }
         }
     }
     out

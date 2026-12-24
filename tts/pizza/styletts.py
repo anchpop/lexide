@@ -57,7 +57,7 @@ def delayed(wave, delay):
 class Decoder(nn.Module):
     """StyleTTS 2's AdaIN decoder: text features with F0 and energy, re-injected before every block."""
 
-    def __init__(self, c):
+    def __init__(self, c, generator=None):
         super().__init__()
         h, s = c.decoder_channels, c.style_dim
         self.encode = AdainResBlk1d(c.channels + 2, h, s, decoder=True)
@@ -65,8 +65,10 @@ class Decoder(nn.Module):
         self.F0_conv = nn.Conv1d(1, 1, 3, padding=1)
         self.N_conv = nn.Conv1d(1, 1, 3, padding=1)
         self.asr_res = nn.Conv1d(c.channels, 64, 1)
-        from .wavehax import Wavehax
-        self.generator = Wavehax(c)
+        if generator is None:
+            from .wavehax import Wavehax
+            generator = Wavehax(c)
+        self.generator = generator
 
     def features(self, text, condition, style):
         """text [B, F, C], condition [B, F, 3] (log pitch, voiced, energy) -> generator input [B, G, F]."""

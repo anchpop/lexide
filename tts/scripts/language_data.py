@@ -14,7 +14,7 @@ scripts/build_inventory.py), every stage run with PIZZA_LANGUAGE=<language>:
               an existing script is extended with the roles it lacks, never rewritten
     generate  data/<language>_gemini_<voice>/ (scripts/generate.py, Gemini, about $0.80 per hour of audio)
     frames    the phonetizer's frame matrices (scripts/fetch_frames.py)
-    build     features/<language>_gemini_multi_v1/ (pizza.build), all voices in one set
+    build     features/<language>_gemini_multi_v1_qc1_recall/ by default (pizza.build), all voices in one set
     push      that set to HF (scripts/push_features.py), which refuses to overwrite one
 """
 import argparse, os, pathlib, subprocess, sys
@@ -42,10 +42,18 @@ def main():
     parser.add_argument("--stages", nargs="+", default=STAGES, choices=STAGES)
     parser.add_argument("--workers", type=int, default=12, help="concurrent Gemini requests")
     parser.add_argument("--frames-parallel", type=int, default=4, help="concurrent phonetizer batches (the endpoint is production's)")
+    parser.add_argument("--filter-policy", choices=("recall", "balanced", "audit", "legacy"), default="recall")
+    parser.add_argument("--frame-cache", type=pathlib.Path)
+    parser.add_argument("--allow-legacy-frames", action="store_true", help="trust original records in the build stage only")
     args = parser.parse_args()
+    cache = ["--frame-cache", str(args.frame_cache)] if args.frame_cache else []
+    if args.frame_cache and args.allow_legacy_frames:
+        parser.error("cannot mix --frame-cache and --allow-legacy-frames")
     for language in args.languages:
         aligned = pathlib.Path("features") / FEATURES.format(language)
 
+        if args.filter_policy != "legacy":
+            aligned = aligned.with_name(aligned.name + "_qc1_" + args.filter_policy)
         features = aligned.with_name(aligned.name + "_crepe")
 
         def run(*command):
@@ -62,10 +70,12 @@ def main():
                         "--language", language, "--voice", voice, "--workers", str(args.workers))
             elif stage == "frames":
                 for voice in VOICES:
-                    run("scripts/fetch_frames.py", str(clips(language, voice)), "--language", language, "--parallel", str(args.frames_parallel))
+                    run("scripts/fetch_frames.py", str(clips(language, voice)), "--language", language, "--parallel", str(args.frames_parallel), *cache)
             elif stage == "build" and not (features / "annotations.json").exists():
                 if not (aligned / "annotations.json").exists():
-                    run("-m", "pizza.build", "--set", *(str(clips(language, v)) for v in VOICES), "--output", str(aligned), "--workers", "22")
+                    run("-m", "pizza.build", "--set", *(str(clips(language, v)) for v in VOICES), "--output", str(aligned), "--workers", "22",
+                        "--filter-policy", args.filter_policy, *cache,
+                        *(["--allow-legacy-frames"] if args.allow_legacy_frames else []))
                 run("scripts/crepe_features.py", str(aligned), str(features))
             elif stage == "push" and not (features / "pushed").exists():
                 run("scripts/push_features.py", str(features))
