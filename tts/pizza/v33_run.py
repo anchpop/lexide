@@ -158,22 +158,19 @@ def train(args, data, out):
 
 
 def publish(args, data, out):
-    if tiny.WIDTH != 128:
-        raise NotImplementedError("the Rust runtime and the exporter still expect BERT-Tiny's 128 features")
     if not (args.yap and args.labels and args.espeak):
         raise ValueError("public adaptation requires --yap, --labels and --espeak")
     export = [
         "scripts/export_v33.py",
         "--codec",
         out / "codec.pt",
-        "--predictor",
-        out / "predictor.pt",
+        "--student",
+        out / "student.pt",
         "--corrector",
         out / "corrector.pt",
         "--renderer",
         out / "renderer/inference.pt",
     ]
-    smoke = ["--smoke"] if args.smoke else []
     # Keep an unadapted, full precision teacher. Mine on its headless int8
     # counterpart so pooled features and eSpeak match the deployed frontend.
     headless = out / "yap-int8.safetensors"
@@ -192,7 +189,7 @@ def publish(args, data, out):
             "-m",
             "pizza.adapt_public",
             "--teacher",
-            out,
+            out / "codec.pt",
             "--corpus",
             args.yap,
             "--validation",
@@ -203,7 +200,6 @@ def publish(args, data, out):
             student,
             "--device",
             args.device,
-            *smoke,
             *(["--steps", 2, "--batch", 4, "--limit", 64, "--held-out", 4] if args.smoke else []),
             *frontend,
         )

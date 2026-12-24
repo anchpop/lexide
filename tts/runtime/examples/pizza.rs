@@ -1,5 +1,5 @@
 //! With espeak-ng on PATH: cargo run --release --example pizza -- \
-//!   voice.safetensors achernar 'Hello there!' | ffplay -f f32le -ar 24000 -ac 1 -
+//!   voice.safetensors achernar 'Hello there!' [SEED] | ffplay -f f32le -ar 24000 -ac 1 -
 use lexide_tts::pizza::{PizzaOptions, PizzaVoice};
 use std::{io::Write, process::Command};
 
@@ -8,6 +8,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let file = args.next().ok_or("expected voice file")?;
     let speaker = args.next().ok_or("expected speaker")?;
     let text = args.next().ok_or("expected text")?;
+    let seed = args.next().map_or(Ok(0), |s| s.parse())?;
     let voice = PizzaVoice::load(&std::fs::read(file)?)?;
     let mut ipa = Vec::new();
     for chunk in voice.espeak.chunks(&text) {
@@ -33,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &ipa,
         &PizzaOptions {
             speaker: Some(speaker),
-            ..Default::default()
+            seed,
         },
     )?;
     eprintln!("{} samples in {:?}", audio.samples.len(), start.elapsed());

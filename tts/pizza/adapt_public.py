@@ -1,6 +1,6 @@
 """Distill the *finished* speech encoders on corrected browser inputs.
 
-The teacher is a completed v33 output directory or an FP32 v32 bundle;
+The teacher is a finished v33 codec.pt, whose text encoder every later stage shares, or an FP32 v32 bundle;
 the speech model, codec, predictor and renderer are not updated here. No pronunciation
 training is performed here. The frontend receives raw text, never teacher grams.
 """
@@ -200,27 +200,14 @@ class Shared(nn.Module):
         return (self.encoder(*inputs),)
 
 
-def load_v33(root, smoke):
+def load_v33(path):
     from .v33 import SCHEDULE, load_codec
 
-    paths = {name + ".pt": root / (name + ".pt") for name in SCHEDULE}
-    paths["renderer.pt"] = root / "renderer/inference.pt"
-    parents = {k: digest(v) for k, v in paths.items()}
-    identity = tiny.fingerprint()
-    for key, path in paths.items():
-        state = torch.load(path, weights_only=True, map_location="cpu")
-        if key == "renderer.pt":
-            if state["codec_sha256"] != parents["codec.pt"] or (not smoke and state["step"] != 28000):
-                raise ValueError("wrong or incomplete renderer")
-        elif (
-            state["tiny_sha256"] != identity
-            or state["stage"] != key[:-3]
-            or (not smoke and state["step"] != SCHEDULE[key[:-3]][0])
-            or any(parents[k] != v for k, v in state["parents"].items() if k != "encoder.pt")
-        ):
-            raise ValueError(f"wrong or incomplete v33 parent: {key}")
-    codec = load_codec(paths["codec.pt"])
-    return Shared(codec), codec.config.max_tokens, dict(parents=parents, tiny_sha256=identity)
+    state = torch.load(path, weights_only=True, map_location="cpu")
+    if state["tiny_sha256"] != tiny.fingerprint() or state["step"] not in (2, SCHEDULE["codec"][0]):
+        raise ValueError("wrong or incomplete codec")
+    codec = load_codec(path)
+    return Shared(codec), codec.config.max_tokens, dict(codec_sha256=digest(path), tiny_sha256=state["tiny_sha256"])
 
 
 def loss(teacher, student, rows, speakers):
@@ -357,7 +344,6 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for arg in ("teacher", "corpus", "validation", "heads", "output"):
         p.add_argument("--" + arg, required=True, type=Path)
-    p.add_argument("--smoke", action="store_true", help="allow incomplete v33 smoke checkpoints")
     p.add_argument("--device", default="cuda")
     p.add_argument("--steps", type=int, default=20000)
     p.add_argument("--limit", type=int, default=100000)
@@ -371,8 +357,8 @@ def main():
         p.error("heads language mismatch")
     torch.manual_seed(32)
     rng = random.Random(32)
-    if a.teacher.is_dir():
-        teacher, max_tokens, provenance = load_v33(a.teacher, a.smoke)
+    if a.teacher.suffix == ".pt":
+        teacher, max_tokens, provenance = load_v33(a.teacher)
     else:
         teacher, max_tokens = load_v32(a.teacher)
         provenance = dict(teacher_sha256=digest(a.teacher))

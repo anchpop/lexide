@@ -14,7 +14,7 @@ Use the per-family instructions below in isolated environments. Paths are relati
 
 | Recipe | Path and settings |
 | --- | --- |
-| [Pizza](pizza/) | v32 Achernar, native Rust, INT8 weight storage expanded to FP32 at load |
+| [Pizza](pizza/) | v35 Achernar, native Rust, INT8 weight storage expanded to FP32 at load |
 | [Paradee, Kokoro and nano-edge-tts](kokoro/) | af_heart; publisher-recommended Paradee INT8, KPipeline with standard or replaced decoder |
 | [Piper and Matcha](mp/) | LJSpeech; Piper medium, Matcha official 10-step inference and HiFi-GAN |
 | [Pocket TTS](pocket/) | Kyutai Python, four October English models, Alba |

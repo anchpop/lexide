@@ -12,5 +12,5 @@ export class Voice {
   speakText(text: string, ipa: string[], options: string): Float32Array
   warmup(): void
 }
-// Same wasm-bindgen surface, separate loader for v32 SafeTensors.
+// Same wasm-bindgen surface, separate loader for SafeTensors.
 export class PizzaVoice extends Voice {}

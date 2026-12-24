@@ -21,9 +21,9 @@ export interface LoadOptions {
   signal?: AbortSignal
   onProgress?: (event: Progress) => void
 }
-/** English Pizza v32: a deterministic reading with optional excitation noise seed. */
 export interface PizzaOptions {
   speaker?: string
+  /** Set one to reproduce a clip; unset, the English voice draws a new one each call. */
   seed?: number
 }
 /** Older voices also support sampled delivery and explicit prosody controls. */

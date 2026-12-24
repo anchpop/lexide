@@ -44,11 +44,12 @@ async function load(language: string) {
   return engine
 }
 
-// Pizza predicts a single delivery. Only the older models draw a random take.
-function settings({seed = 0, ...options}: SpeakOptions = {}) {
+// Each call sounds new unless the caller fixes Pizza's seed, or the older models' take.
+const random = () => crypto.getRandomValues(new Uint32Array(1))[0]
+function settings({seed = engine instanceof PizzaVoice ? random() : 0, ...options}: SpeakOptions = {}) {
   if (!Number.isSafeInteger(seed)) throw new RangeError('Invalid seed')
   if (engine instanceof PizzaVoice) return JSON.stringify({...options, seed: seed >>> 0})
-  const {take = crypto.getRandomValues(new Uint32Array(1))[0], ...rest} = options
+  const {take = random(), ...rest} = options
   if (!Number.isSafeInteger(take)) throw new RangeError('Invalid take')
   return JSON.stringify({...rest, take: take >>> 0, seed: seed >>> 0})
 }

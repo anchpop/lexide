@@ -125,8 +125,8 @@ def extract(rows, command, language):
             if words != result['words'] or len(words) != len(baseline):
                 stats['unaligned'] += 1
                 continue
-            if len(vectors) != len(words) or any(len(x) != 128 for x in vectors):
-                raise ValueError('Expected one 128-dimensional embedding per word')
+            if len(vectors) != len(words) or len({len(x) for x in vectors}) != 1:
+                raise ValueError('Expected one embedding per word')
             stats['aligned'] += 1
             for i, word in enumerate(words):
                 if word in hits:

@@ -1,16 +1,18 @@
 # On-device speech
 
-## Pizza v33 — training baseline
+## Pizza v35 — English
 
-The [v33 recipe](scripts/V33.md) trains one BERT-conditioned phoneme encoder through the prosody codec stage, then freezes it for both prosody prediction and rendering. The English reference run starts from fresh Pizza weights and uses the original 44,963 training clips. A separate [prosody student](scripts/V33.md#prosody-student) then learns to vary its delivery from a larger teacher; every part that reads text shares one small BERT. That model (19.6M parameters) runs in Python; the site still serves v32. See [offline filtering](scripts/FILTERING.md) for new datasets. Compare on the same Yap annotations before evaluating the separately adapted public eSpeak model.
+The [live demo](https://anchpop.github.io/lexide/pizza/) runs this model in the browser through the [Rust runtime](runtime/src/pizza/mod.rs): one 21.6 MB SafeTensors bundle with six voices, 8-bit weights expanded to FP32 on load, and eSpeak NG for phonemization. See the [browser API](web/README.md).
 
-## Pizza v32 — English inference
+The [v33 recipe](scripts/V33.md) trains one BERT-conditioned phoneme encoder through the prosody codec stage, then freezes it for both prosody prediction and rendering. The English reference run starts from fresh Pizza weights and uses the original 44,963 training clips. A separate [prosody student](scripts/V33.md#prosody-student) then learns to vary its delivery from a larger teacher; every part that reads text shares one small BERT. The shipped model has 19.6M parameters. See [offline filtering](scripts/FILTERING.md) for new datasets. Compare on the same Yap annotations before evaluating the separately adapted public eSpeak model.
 
-The [live demo](https://anchpop.github.io/lexide/pizza/) uses Achernar in English. The [Rust runtime](runtime/src/pizza/mod.rs) loads one SafeTensors bundle shared by all six supported voices. The browser downloads 8-bit weights and expands them to FP32 on load. The demo uses eSpeak NG for phonemization. Different frontends can produce different pronunciations even when the model weights match.
+## Pizza v32 — previous English model
+
+The runtime still loads v32 bundles. Different frontends can produce different pronunciations even when the model weights match.
 
 BERT-Tiny and the phonetic encoder condition a deterministic predictor (v29d) that selects 32 latent values per word. The v29a decoder expands these into durations and frame controls. A learned v32 residual adjusts energy and voicing without changing timing, pitch or jitter. The v20 renderer produces mono 24 kHz audio. Inference does not need a reference recording or the VAE training encoder.
 
-See the [browser API](web/README.md) for usage and [export and parity instructions](scripts/V32_EXPORT.md) for rebuilding from external research artifacts. The Python training commands below describe the earlier model, **not** a recipe for reproducing v32.
+See the [export and parity instructions](scripts/V32_EXPORT.md) for rebuilding from external research artifacts. The Python training commands below describe the earlier model, **not** a recipe for reproducing v32.
 
 ## Earlier Python model
 

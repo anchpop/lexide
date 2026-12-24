@@ -1,4 +1,4 @@
-// CHROMIUM_PATH=/path/to/chromium pnpm test:browser /path/to/pizza-v32.safetensors [built-in-voice.voca ...]
+// CHROMIUM_PATH=/path/to/chromium pnpm test:browser /path/to/pizza-v35.safetensors [built-in-voice.voca ...]
 // Set ESPEAK_DIST to also exercise text through a local build of ../../web-espeak.
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url'
 import {chromium} from 'playwright-core'
 
 const [pizzaPath, ...builtinPaths] = process.argv.slice(2)
-if (!pizzaPath) throw new Error('Supply the English Pizza v32 SafeTensors bundle')
+if (!pizzaPath) throw new Error('Supply the English Pizza v35 SafeTensors bundle')
 const dist = new URL('../dist/', import.meta.url)
 const {english} = await import(new URL('catalog.js', dist))
 const {legacyVoiceBase} = await import(new URL('assets.mjs', dist))

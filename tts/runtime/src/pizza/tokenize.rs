@@ -1,4 +1,4 @@
-//! Reproduce the training frontend and BERT-Tiny cache, without tokenizing
+//! Reproduce the training frontend and BERT cache, without tokenizing
 //! the original transcript a second time. Each WordPiece keeps the index of
 //! its spoken word, not the index of a spelling in the vocabulary.
 use super::Input;
@@ -11,10 +11,12 @@ use unicode_normalization::UnicodeNormalization;
 pub(super) struct Frontend {
     tokenizer: Tokenizer,
     pieces: WordPiece,
+    /// BERT's position table.
+    context: usize,
 }
 
 impl Frontend {
-    pub(super) fn new(manifest: &Value) -> Result<Self, String> {
+    pub(super) fn new(manifest: &Value, context: usize) -> Result<Self, String> {
         let spec =
             serde_json::from_value(manifest["frontend"].clone()).map_err(|e| e.to_string())?;
         let columns: Vec<String> =
@@ -41,6 +43,7 @@ impl Frontend {
         Ok(Self {
             tokenizer: Tokenizer::new(spec, &columns, hints)?,
             pieces: WordPiece::new(ids)?,
+            context,
         })
     }
 
@@ -74,8 +77,11 @@ impl Frontend {
                 self.pieces.encode(mark, &mut piece_ids);
             }
             piece_owners.resize(piece_ids.len(), owner);
-            if piece_ids.len() >= 512 {
-                return Err("sentence exceeds BERT's 512-token context".into());
+            if piece_ids.len() >= self.context {
+                return Err(format!(
+                    "sentence exceeds BERT's {}-token context",
+                    self.context
+                ));
             }
         }
         piece_ids.push(self.pieces.sep);
@@ -193,7 +199,7 @@ mod tests {
     use serde_json::json;
 
     fn frontend() -> Frontend {
-        Frontend::new(&spec()).unwrap()
+        Frontend::new(&spec(), 512).unwrap()
     }
     fn spec() -> Value {
         json!({
@@ -213,7 +219,10 @@ mod tests {
         manifest["hints"] = json!(false);
         let grams = [gram(&["a", "a"], "ˈa # a")];
         let rich = frontend().prepare(&grams).unwrap();
-        let plain = Frontend::new(&manifest).unwrap().prepare(&grams).unwrap();
+        let plain = Frontend::new(&manifest, 512)
+            .unwrap()
+            .prepare(&grams)
+            .unwrap();
         assert_eq!(rich.piece_ids, plain.piece_ids);
         assert_eq!(rich.seq.len(), plain.seq.len());
         assert_eq!(rich.seq[1][2], 1);

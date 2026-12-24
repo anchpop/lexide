@@ -22,6 +22,7 @@ impl Heads {
         value: serde_json::Value,
         language: &str,
         frontend: &Frontend,
+        width: usize,
     ) -> Result<Self, String> {
         let heads: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
         if heads.language != language {
@@ -36,7 +37,7 @@ impl Heads {
                 || !(0.0..=1.).contains(&h.threshold)
                 || h.weight
                     .iter()
-                    .any(|v| v.len() != 128 || v.iter().any(|x| !x.is_finite()))
+                    .any(|v| v.len() != width || v.iter().any(|x| !x.is_finite()))
                 || h.bias.iter().any(|x| !x.is_finite())
             {
                 return Err(format!("invalid heteronym head for {word}"));
@@ -79,8 +80,9 @@ impl Heads {
                 let Some(head) = self.heads.get(word) else {
                     continue;
                 };
+                let width = head.weight[0].len();
                 if gram.words[i].to_lowercase() == *word
-                    && let Some(phones) = head.predict(&features[idx * 128..][..128])
+                    && let Some(phones) = head.predict(&features[idx * width..][..width])
                     && *group != phones
                 {
                     *group = phones;
@@ -122,6 +124,7 @@ impl PizzaVoice {
                 .as_str()
                 .unwrap(),
             &self.frontend,
+            self.weights.bert_width(),
         )?);
         Ok(())
     }
@@ -178,7 +181,9 @@ impl PizzaVoice {
             (input, features)
         };
         let rows = if include_features {
-            features.chunks_exact(128).collect::<Vec<_>>()
+            features
+                .chunks_exact(self.weights.bert_width())
+                .collect::<Vec<_>>()
         } else {
             vec![]
         };

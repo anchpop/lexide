@@ -30,6 +30,23 @@ pub(super) fn positioned(x: &mut [f32], d: usize) {
     }
 }
 
+pub(super) fn silu(x: &mut [f32]) {
+    for a in x {
+        *a /= 1. + (-*a).exp();
+    }
+}
+/// Layer normalization without a learned gain or bias.
+pub(super) fn standardize(x: &mut [f32], d: usize, eps: f32) {
+    for row in x.chunks_exact_mut(d) {
+        let mean = row.iter().sum::<f32>() / d as f32;
+        let var = row.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / d as f32;
+        let r = (var + eps).sqrt().recip();
+        for a in row {
+            *a = (*a - mean) * r;
+        }
+    }
+}
+
 impl Weights {
     pub(super) fn row(&self, name: &str, i: usize) -> &[f32] {
         let d = self.shape(name)[1];
@@ -62,13 +79,10 @@ impl Weights {
     pub(super) fn norm(&self, name: &str, x: &mut [f32], eps: f32) {
         let w = self.get(&format!("{name}.weight"));
         let b = self.get(&format!("{name}.bias"));
-        let d = w.len() as f32;
+        standardize(x, w.len(), eps);
         for row in x.chunks_exact_mut(w.len()) {
-            let mean = row.iter().sum::<f32>() / d;
-            let var = row.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / d;
-            let r = (var + eps).sqrt().recip();
             for ((a, w), b) in row.iter_mut().zip(w).zip(b) {
-                *a = (*a - mean) * r * w + b;
+                *a = *a * w + b;
             }
         }
     }

@@ -1,5 +1,5 @@
-//! Pizza v32 and v33. A single utterance per call, with no implicit padding,
-//! hand-written pronunciation rules, delivery samples or post-hoc prosody repair.
+//! Pizza v32 and later. A single utterance per call, with no implicit padding,
+//! hand-written pronunciation rules or post-hoc prosody repair.
 mod bert;
 mod encoder;
 mod heteronyms;
@@ -125,7 +125,7 @@ impl Weights {
     }
 }
 
-/// English Pizza v32 or v33 weights, tokenizers and deterministic performance model.
+/// English Pizza weights, tokenizers and performance model.
 pub struct PizzaVoice {
     pub sample_rate: u32,
     pub speakers: Vec<String>,
@@ -139,7 +139,7 @@ pub struct PizzaVoice {
 #[serde(default, deny_unknown_fields)]
 pub struct PizzaOptions {
     pub speaker: Option<String>,
-    /// Excitation only; performance is deterministic.
+    /// Excitation noise and, for voices that vary their delivery, the reading.
     pub seed: u32,
 }
 
@@ -153,7 +153,11 @@ impl PizzaVoice {
             || m["hop"] != 256
             || m["maxTokens"] != 512
             || m["maxFrames"] != 3000
-            || m["bertVocab"].as_array().map(Vec::len) != Some(30522)
+            || m["bertVocab"].as_array().map(Vec::len)
+                != weights
+                    .tensors
+                    .get("bert.embeddings.word_embeddings.weight")
+                    .map(|t| t.shape[0])
         {
             return Err("unsupported Pizza voice".into());
         }
@@ -171,12 +175,15 @@ impl PizzaVoice {
         }
         for (key, width) in [("encoder.tiny.weight", 128), ("render.tiny.weight", 192)] {
             if let Some(weight) = weights.tensors.get(key)
-                && weight.shape != [width, 128]
+                && weight.shape != [width, weights.bert_width()]
             {
                 return Err(format!("invalid BERT projection {key}"));
             }
         }
-        let frontend = tokenize::Frontend::new(m)?;
+        let frontend = tokenize::Frontend::new(
+            m,
+            weights.shape("bert.embeddings.position_embeddings.weight")[0],
+        )?;
         let spec = serde_json::from_value(m["espeak"].clone()).map_err(|e| e.to_string())?;
         let espeak = crate::Espeak::new(spec, frontend.phones());
         Ok(Self {
@@ -186,7 +193,12 @@ impl PizzaVoice {
             heads: if heads.is_null() {
                 None
             } else {
-                Some(heteronyms::Heads::load(heads, "eng", &frontend)?)
+                Some(heteronyms::Heads::load(
+                    heads,
+                    "eng",
+                    &frontend,
+                    weights.bert_width(),
+                )?)
             },
             frontend,
             weights,
@@ -220,11 +232,28 @@ impl PizzaVoice {
             return Err("utterance exceeds the voice token limit".into());
         }
         let hidden = encoder::text(&self.weights, &input.seq, &input.words, features);
-        let (durations, controls) =
-            prosody::infer(&self.weights, &input, &hidden, features, speaker, 3000)?;
+        let (durations, controls) = prosody::infer(
+            &self.weights,
+            &input,
+            &hidden,
+            features,
+            speaker,
+            options.seed,
+            3000,
+        )?;
         // v33 trains only a small acoustic bridge on the same frozen speech states.
         let acoustic = if self.weights.manifest["sharedEncoder"] == true {
-            self.weights.normalized("render.bridge", &hidden)
+            let mut acoustic = self.weights.normalized("render.bridge", &hidden);
+            // The shared states blur some phones, so newer voices also name each one.
+            if self.weights.tensors.contains_key("render.phone.weight") {
+                for (row, token) in acoustic.chunks_exact_mut(192).zip(&input.seq) {
+                    nn::add(
+                        row,
+                        self.weights.row("render.phone.weight", token[0] as usize),
+                    );
+                }
+            }
+            acoustic
         } else {
             encode(&self.weights, "render", &input.seq, features, speaker)
         };

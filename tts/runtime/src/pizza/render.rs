@@ -119,7 +119,7 @@ fn filters(w: &Weights, trunk: &[f32]) -> (Vec<f32>, Vec<f32>) {
 
 /// MT19937 low 24 bits, then Box-Muller on groups of eight pairs, matching
 /// torch.randn_like on a contiguous CPU f32 tensor of length divisible by 16.
-fn normals(seed: u32, n: usize) -> Vec<f32> {
+pub(super) fn normals(seed: u32, n: usize) -> Vec<f32> {
     let mut state = [0u32; 624];
     state[0] = seed;
     for i in 1..624 {

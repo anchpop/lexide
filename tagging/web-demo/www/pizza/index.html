@@ -29,7 +29,7 @@ figcaption, details { margin-top: .5em; font-size: 14px; color: var(--muted); }
 </header>
 <main>
 <h1>Pizza TTS</h1>
-<p>Pizza TTS is an open text to speech model. It's 21mb, runs efficiently on a phone, and sounds good.</p>
+<p>Pizza TTS is an open text to speech model. It's 22mb, runs efficiently on a phone, and sounds good.</p>
 <form id="demo">
 <select id="language" aria-label="Language"></select>
 <textarea id="text" rows="3" maxlength="4000" aria-label="Text to speak" required></textarea>
@@ -45,16 +45,16 @@ figcaption, details { margin-top: .5em; font-size: 14px; color: var(--muted); }
 <p>Pocket TTS samples are synthesized with <a href="https://huggingface.co/kyutai/pocket-tts-without-voice-cloning">weights by Kyutai</a> and <a href="https://huggingface.co/kyutai/tts-voices#alba-mackenna">Alba MacKenna’s Casual voice</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). Linnet model weights by VoxRT (<a href="https://github.com/VoxRT/LinnetTTS/tree/v0.3.0#license">Apache 2.0</a>). Powered by Linnet (VoxRT).</p>
 </details>
 </figure>
-<p>Download <a href="./v32-int8/voices/a0059b9cd0c71910f4101df222dfade78fb7bdac9a2f38d140f4c89180ff45c2.safetensors" download>the model</a> (<a href="https://huggingface.co/anchpop/pizza-tts">older versions on Hugging Face</a>), <a href="https://github.com/anchpop/lexide/tree/main/tts">read the code</a>, or use it today:</p>
-<pre aria-label="Browser JavaScript example"><code>import {loadVoice} from './v32-int8/index.js'
+<p>Download <a href="./v35-int8/voices/b6e9e5f1219c8a5a19febd11a9494746463d72afd38672f4bf41d4e869e5d6db.safetensors" download>the model</a> (<a href="https://huggingface.co/anchpop/pizza-tts">older versions on Hugging Face</a>), <a href="https://github.com/anchpop/lexide/tree/main/tts">read the code</a>, or use it today:</p>
+<pre aria-label="Browser JavaScript example"><code>import {loadVoice} from './v35-int8/index.js'
 import {loadEspeak} from './espeak-ng/index.mjs'
 
 const espeak = await loadEspeak('en-us')
 const voice = await loadVoice('eng', espeak)
 const {samples, sampleRate} = await voice.speak('Hello!')
 voice.release()</code></pre>
-<p><a href="./v32-int8/frontend-notices.txt">Front-end and dictionary licenses</a> · <a href="./v32-int8/voices/NOTICE.txt">BERT-Tiny</a> (<a href="./v32-int8/voices/LICENSE-BERT.txt">Apache 2.0</a>)</p>
+<p><a href="./v35-int8/frontend-notices.txt">Front-end and dictionary licenses</a> · <a href="./v35-int8/voices/NOTICE.txt">Google’s small BERT</a> (<a href="./v35-int8/voices/LICENSE-BERT.txt">Apache 2.0</a>)</p>
 </main>
-<script type="module" src="./demo.js?v=32-bench"></script>
+<script type="module" src="./demo.js?v=35"></script>
 </body>
 </html>

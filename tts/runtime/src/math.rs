@@ -60,7 +60,9 @@ fn exp4<V: Lanes>(x: V) -> V {
     let t = x.mul(s(LOG2_E)).add(s(ROUND));
     let n = t.sub(s(ROUND));
     // Cody-Waite split of ln 2, then a degree-6 polynomial on |r| <= ln2/2.
-    let r = x.sub(n.mul(s::<V>(0.693_145_75))).sub(n.mul(s::<V>(1.428_606_8e-6)));
+    let r = x
+        .sub(n.mul(s::<V>(0.693_145_75)))
+        .sub(n.mul(s::<V>(1.428_606_8e-6)));
     let mut p: V = s::<V>(0.001_394_4);
     for c in [0.008_333_45, 0.041_666_42, 0.166_666_67, 0.5, 1.0, 1.0] {
         p = p.mul(r).add(s::<V>(c));
@@ -83,9 +85,11 @@ fn sin4<V: Lanes>(x: V, shift: i32) -> V {
         .sub(j.mul(s::<V>(7.549_789_4e-8)));
     let q = t.iadd(int(shift));
     let r2 = r.mul(r);
-    let sp: V = s::<V>(-1.666_665_5e-1).add(r2.mul(s::<V>(8.332_161e-3).add(r2.mul(s::<V>(-1.951_529_6e-4)))));
+    let sp: V = s::<V>(-1.666_665_5e-1)
+        .add(r2.mul(s::<V>(8.332_161e-3).add(r2.mul(s::<V>(-1.951_529_6e-4)))));
     let sin = r.add(r.mul(r2).mul(sp));
-    let cp: V = s::<V>(4.166_664_6e-2).add(r2.mul(s::<V>(-1.388_731_6e-3).add(r2.mul(s::<V>(2.443_315_7e-5)))));
+    let cp: V = s::<V>(4.166_664_6e-2)
+        .add(r2.mul(s::<V>(-1.388_731_6e-3).add(r2.mul(s::<V>(2.443_315_7e-5)))));
     let cos = s::<V>(1.0).sub(s::<V>(0.5).mul(r2)).add(r2.mul(r2).mul(cp));
     // Odd quadrants take the cosine (mask all ones when q is even), quadrants 2 and 3 flip the sign.
     let even = q.and(int(1)).isub(int(1));
@@ -139,9 +143,14 @@ fn tanh4<V: Lanes>(v: V) -> V {
         let e = exp4(s::<V>(-2.0).mul(a));
         let t = s::<V>(1.0).sub(e).div(s::<V>(1.0).add(e)).xor(sign);
         let x2 = v.mul(v);
-        let small = v.mul(s::<V>(1.0).add(
-            x2.mul(s::<V>(-0.333_333_34).add(x2.mul(s::<V>(0.133_333_33).add(x2.mul(s::<V>(-0.053_968_25)))))),
-        ));
+        let small = v.mul(
+            s::<V>(1.0).add(
+                x2.mul(
+                    s::<V>(-0.333_333_34)
+                        .add(x2.mul(s::<V>(0.133_333_33).add(x2.mul(s::<V>(-0.053_968_25))))),
+                ),
+            ),
+        );
         // |x| < 0.0625: all ones from the sign bit of x^2 - 0.0625^2.
         let near = x2.sub(s::<V>(0.003_906_25)).sar(31);
         t.xor(t.xor(small).and(near))
@@ -254,14 +263,19 @@ mod tests {
         type Kernels = (fn(F4) -> F4, fn(&mut [f32]));
         let pairs: [Kernels; 5] = [
             (super::exp4, super::exp),
-            (super::sin0, |x| super::trig(x, |x| super::each::<F4>(x, super::sin0), libm::sinf)),
+            (super::sin0, |x| {
+                super::trig(x, |x| super::each::<F4>(x, super::sin0), libm::sinf)
+            }),
             (super::tanh4, super::tanh),
             (super::sigmoid4, super::sigmoid),
             (super::erf4, super::erf),
         ];
         for (four, wide) in pairs {
             for (a, b) in narrow(four).iter().zip(apply(wide, &xs)) {
-                assert!((a - b).abs() <= 4.0 * f32::EPSILON * b.abs().max(1e-30) || a == &b, "{a} vs {b}");
+                assert!(
+                    (a - b).abs() <= 4.0 * f32::EPSILON * b.abs().max(1e-30) || a == &b,
+                    "{a} vs {b}"
+                );
             }
         }
     }

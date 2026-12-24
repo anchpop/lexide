@@ -1,5 +1,5 @@
-// English text and yap grams share one v32 model, including the BERT vocabulary.
-export const english = 'a0059b9cd0c71910f4101df222dfade78fb7bdac9a2f38d140f4c89180ff45c2'
+// English text and yap grams share one v35 model, including the BERT vocabulary.
+export const english = 'b6e9e5f1219c8a5a19febd11a9494746463d72afd38672f4bf41d4e869e5d6db'
 export const englishURL = new URL(`./voices/${english}.safetensors`, import.meta.url)
 export const voices = new Map([
   ['eng/yap', english],

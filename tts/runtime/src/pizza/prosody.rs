@@ -1,4 +1,4 @@
-//! v29a conditional codec, v29d deterministic predictor, v32 corrector.
+//! Conditional codec, word predictor (one reading, or one drawn from noise), corrector.
 use super::{Input, Weights, nn::*};
 
 const WIDTH: usize = 256;
@@ -56,7 +56,53 @@ fn condition(w: &Weights, input: &Input, h: &[f32], speaker: usize, features: &[
     }
 }
 
-fn predict(w: &Weights, c: &Context, features: &[f32]) -> Vec<f32> {
+/// A residual of the prior for each word, from 32 noise numbers for the sentence and 32 for each word.
+fn student(w: &Weights, mut x: Vec<f32>, seed: u32) -> Vec<f32> {
+    let d = w.get("prior.norm.bias").len();
+    let mut noise = super::render::normals(seed, (1 + x.len() / d) * 32);
+    let gain = w.manifest["prosodyGain"].as_f64().unwrap() as f32;
+    for v in &mut noise {
+        *v *= gain;
+    }
+    let (sentence, words) = noise.split_at(32);
+    add(&mut x, &w.project("prior.noise", words));
+    let mut cond = w.project("prior.cond.0", sentence);
+    silu(&mut cond);
+    let mut cond = w.project("prior.cond.2", &cond);
+    silu(&mut cond);
+    for i in 0..4 {
+        let p = format!("prior.blocks.{i}");
+        let film = w.project(&format!("{p}.film"), &cond);
+        let film: Vec<_> = film.chunks_exact(d).collect();
+        let modulated = |x: &[f32], gain: &[f32], bias: &[f32]| {
+            let mut y = x.to_vec();
+            standardize(&mut y, d, 1e-5);
+            for row in y.chunks_exact_mut(d) {
+                for ((v, g), b) in row.iter_mut().zip(gain).zip(bias) {
+                    *v = *v * (1. + g) + b;
+                }
+            }
+            y
+        };
+        let qkv = w.project(&format!("{p}.qkv"), &modulated(&x, film[0], film[1]));
+        add(
+            &mut x,
+            &w.project(&format!("{p}.out"), &attention(&qkv, d, d / 48)),
+        );
+        let mut y = w.project(&format!("{p}.ff.0"), &modulated(&x, film[2], film[3]));
+        gelu(&mut y);
+        add(&mut x, &w.project(&format!("{p}.ff.2"), &y));
+    }
+    w.norm("prior.norm", &mut x, 1e-5);
+    let mut z = w.project("prior.head", &x);
+    let gate = w.get("prior.gate");
+    for ((v, e), g) in z.iter_mut().zip(words).zip(gate.iter().cycle()) {
+        *v += e * g;
+    }
+    z
+}
+
+fn predict(w: &Weights, c: &Context, features: &[f32], seed: u32) -> Vec<f32> {
     let mut pooled = vec![0.; c.counts.len() * WIDTH];
     let mut text = Vec::new();
     let mut at = 0;
@@ -72,9 +118,7 @@ fn predict(w: &Weights, c: &Context, features: &[f32]) -> Vec<f32> {
         text.extend_from_slice(&c.tokens[at - WIDTH..at]);
     }
     let mut hidden = w.normalized("codec.predict", &pooled);
-    for a in &mut hidden {
-        *a /= 1. + (-*a).exp();
-    }
+    silu(&mut hidden);
     let mut stats = w.project("codec.predict.3", &hidden);
     let mut local = Vec::new();
     for (s, &n) in stats.chunks_exact_mut(64).zip(&c.counts) {
@@ -87,11 +131,15 @@ fn predict(w: &Weights, c: &Context, features: &[f32]) -> Vec<f32> {
     let mut x = w.normalized("prior.text", &text);
     add(&mut x, &w.project("prior.local", &local));
     add(&mut x, &w.normalized("prior.bert", features));
-    positioned(&mut x, 192);
-    for i in 0..4 {
-        w.pre_block(&format!("prior.blocks.{i}"), &mut x, 192);
-    }
-    let mut z = w.normalized("prior.head", &x);
+    positioned(&mut x, w.get("prior.local.bias").len());
+    let mut z = if w.tensors.contains_key("prior.gate") {
+        student(w, x, seed)
+    } else {
+        for i in 0..4 {
+            w.pre_block(&format!("prior.blocks.{i}"), &mut x, 192);
+        }
+        w.normalized("prior.head", &x)
+    };
     for (row, s) in z.chunks_exact_mut(32).zip(stats.chunks_exact(64)) {
         for j in 0..32 {
             row[j] = s[j] + (0.5 * s[j + 32]).exp() * row[j];
@@ -211,10 +259,11 @@ pub(super) fn infer(
     h: &[f32],
     features: &[f32],
     speaker: usize,
+    seed: u32,
     limit: usize,
 ) -> Result<(Vec<usize>, Vec<f32>), String> {
     let c = condition(w, input, h, speaker, features);
-    let z = predict(w, &c, features);
+    let z = predict(w, &c, features, seed);
     let grid = decode(w, c, &z);
     let (durations, mut controls) = unwarp(w, &input.seq, &grid, limit)?;
     correct(w, &input.seq, speaker, &durations, &mut controls);
@@ -236,6 +285,8 @@ mod tests {
         durations: Vec<usize>,
         base: Vec<f32>,
         controls: Vec<f32>,
+        #[serde(default)]
+        wave: Vec<f32>,
     }
     fn error(a: &[f32], b: &[f32]) -> f32 {
         assert_eq!(a.len(), b.len());
@@ -266,7 +317,7 @@ mod tests {
             let features = crate::pizza::bert::features(w, input);
             let h = crate::pizza::encoder::text(w, &input.seq, &input.words, &features);
             let c = condition(w, input, &h, case.speaker, &features);
-            let z = predict(w, &c, &features);
+            let z = predict(w, &c, &features, 0);
             let grid = decode(w, c, &z);
             let (dur, mut controls) = unwarp(w, &input.seq, &grid, 3000).unwrap();
             let bert = error(&features, &case.features);
@@ -278,6 +329,25 @@ mod tests {
             let corrected = error(&controls, &case.controls);
             eprintln!("base {base}, corrected {corrected}");
             assert!(bert < 0.005 && latent < 0.001 && base < 0.001 && corrected < 0.001);
+            if case.wave.is_empty() {
+                continue;
+            }
+            let options = crate::pizza::PizzaOptions {
+                speaker: Some(voice.speakers[case.speaker].clone()),
+                seed: 0,
+            };
+            let audio = voice.speak(&case.grams, &options).unwrap();
+            assert_eq!(audio.samples.len(), case.wave.len());
+            let power = |x: f32| f64::from(x).powi(2);
+            let noise: f64 = audio
+                .samples
+                .iter()
+                .zip(&case.wave)
+                .map(|(a, b)| power(a - b))
+                .sum();
+            let relative = (noise / case.wave.iter().map(|&v| power(v)).sum::<f64>()).sqrt();
+            eprintln!("waveform relative RMS error {relative}");
+            assert!(relative < 0.01);
         }
     }
 }
