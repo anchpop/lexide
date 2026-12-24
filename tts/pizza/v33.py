@@ -12,7 +12,7 @@ import torch
 from torch import nn
 from torch.nn.utils.rnn import pad_sequence
 
-from . import tiny, v33_corrector, v33_predictor
+from . import tiny, v33_corrector, v33_predictor, v33_student
 from .config import Config
 from .encoder import TextEncoder
 from .text import frontend_fingerprint
@@ -43,6 +43,7 @@ def load(path, stage):
         "codec": lambda **kwargs: Model(Config.from_dict(kwargs)),
         "predictor": v33_predictor.Generator,
         "corrector": v33_corrector.Corrector,
+        "student": v33_student.Student,
     }[stage](**ck["config"])
     model.load_state_dict(ck["model"])
     return model.eval().requires_grad_(False)
@@ -65,15 +66,18 @@ def predict(codec, predictor, inputs, corrector=None):
     return h, duration, controls
 
 
-def batch(rows, device):
-    def pad(field):
-        return pad_sequence([r[field] for r in rows], batch_first=True, padding_value=-1 if field == "owner" else 0).to(
-            device
-        )
+def pad(rows, field, device):
+    fill = -1 if field == "owner" else 0
+    return pad_sequence([r[field] for r in rows], batch_first=True, padding_value=fill).to(device)
 
-    inputs = [pad(k) for k in ("tokens", "lexical", "owner", "spelling", "features")]
-    inputs.append(torch.tensor([r["speaker"] for r in rows], device=device))
-    return inputs, pad("durations"), pad("controls")
+
+def text_inputs(rows, device):
+    inputs = [pad(rows, k, device) for k in ("tokens", "lexical", "owner", "spelling", "features")]
+    return [*inputs, torch.tensor([r["speaker"] for r in rows], device=device)]
+
+
+def batch(rows, device):
+    return text_inputs(rows, device), pad(rows, "durations", device), pad(rows, "controls", device)
 
 
 class Flat:

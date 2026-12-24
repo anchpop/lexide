@@ -2,7 +2,7 @@
 
 ## Pizza v33 — training baseline
 
-The [v33 recipe](scripts/V33.md) trains one BERT-conditioned phoneme encoder through the prosody codec stage, then freezes it for both prosody prediction and rendering. The English reference run starts from fresh Pizza weights and uses the original 44,963 training clips. See [offline filtering](scripts/FILTERING.md) for new datasets. Compare on the same Yap annotations before evaluating the separately adapted public eSpeak model.
+The [v33 recipe](scripts/V33.md) trains one BERT-conditioned phoneme encoder through the prosody codec stage, then freezes it for both prosody prediction and rendering. The English reference run starts from fresh Pizza weights and uses the original 44,963 training clips. A separate [prosody student](scripts/V33.md#prosody-student) then learns to vary its delivery from a larger teacher; every part that reads text shares one small BERT. That model (19.6M parameters) runs in Python; the site still serves v32. See [offline filtering](scripts/FILTERING.md) for new datasets. Compare on the same Yap annotations before evaluating the separately adapted public eSpeak model.
 
 ## Pizza v32 — English inference
 
