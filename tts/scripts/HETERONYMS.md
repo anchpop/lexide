@@ -2,14 +2,14 @@
 
 Use the current **Yap `out/<target>_for_<source>/tts_sentences.jsonl`** for the voice's target language, not just the recorded prompts or an older Lexide sentence dump. The labels are a teacher signal, not ground truth. No manually curated word lists or pronunciation rules enter the fitter.
 
-From `tts/`, with NumPy and SciPy (including `scipy.stats.binomtest`), build the [offline site frontend](PIZZA_FRONTEND.md). Use the target release's tokenizer, frozen BERT weights **including quantization**, inventory and site eSpeak assets. For example:
+The method is the same for every language; one where context never decides a reading simply ships no heads. `pizza/v33_run.py --through public` runs it. On its own, from `tts/`, with NumPy and SciPy (including `scipy.stats.binomtest`):
 
 ```sh
-export OPENBLAS_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=4 PIZZA_LANGUAGE=eng PIZZA_TINY=$ROOT/data/tiny PYTHONPATH=.:plain ESPEAK=... ESPEAK_DATA_PATH=...
 cargo build --manifest-path runtime/Cargo.toml --release --example pizza_frontend
-python scripts/train_heteronyms.py --language eng \
-  --corpus "$YAP/out/eng_for_fra/tts_sentences.jsonl" --out "$OUT/heads.json" \
-  --frontend node scripts/pizza_frontend.mjs "$HEADLESS_VOICE" "$SITE_ESPEAK_DIR"
+cargo build --manifest-path frontends/Cargo.toml --release --example pairs
+python scripts/train_heteronyms.py --language eng --corpus "$YAP/out/eng_for_fra/tts_sentences.jsonl" \
+  --voice "$HEADLESS_VOICE" --out "$OUT/heads.json"
 python scripts/eval_heteronyms.py --workers 4 \
   --corpus "$YAP/out/eng_for_fra/tts_sentences.jsonl" --heads "$OUT/heads.json" \
   --frontend node scripts/pizza_frontend.mjs "$HEADLESS_VOICE" "$SITE_ESPEAK_DIR" "$OUT/heads.json" --no-features

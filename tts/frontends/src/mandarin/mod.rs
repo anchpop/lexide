@@ -229,9 +229,65 @@ fn tone_digit(reading: &str) -> Option<u8> {
     reading.chars().last()?.to_digit(10).map(|t| t as u8)
 }
 
+/// Words to segment by, with the reading of each character (pinyin with a tone
+/// digit) where the words are known to be read otherwise than g2pM thinks.
+pub type Dictionary = HashMap<String, Vec<String>>;
+
+/// `words.txt`: a word, then its readings if it has any, tab-separated.
+pub fn dictionary(txt: &str) -> Dictionary {
+    txt.lines()
+        .map(|line| {
+            let mut fields = line.split('\t').map(str::to_owned);
+            (fields.next().unwrap(), fields.collect())
+        })
+        .collect()
+}
+
+pub fn words(text: &str) -> Vec<(String, String)> {
+    static WORDS: OnceLock<Dictionary> = OnceLock::new();
+    analyze(
+        text,
+        WORDS.get_or_init(|| dictionary(include_str!("data/words.txt"))),
+    )
+}
+
+/// The words of a text and their phones.
+pub fn analyze(text: &str, dict: &Dictionary) -> Vec<(String, String)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut spans = Vec::new();
+    let mut owners = Vec::new();
+    let mut known = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let word = |end: usize| chars[i..end].iter().collect::<String>();
+        let end = (i + 1..=(i + 12).min(chars.len()))
+            .rev()
+            .find(|&end| dict.contains_key(&word(end)))
+            .unwrap_or(i + 1);
+        owners.resize(end, Some(spans.len()));
+        if let Some(readings) = dict.get(&word(end)) {
+            known.extend(readings.iter().map(|r| Some(r.as_str())));
+        }
+        known.resize(end, None);
+        spans.push(i..end);
+        i = end;
+    }
+    let phones = phonemize(text, &owners, &known);
+    spans
+        .into_iter()
+        .map(|span| (chars[span.clone()].iter().collect(), phones[span].join(" ")))
+        .collect()
+}
+
+/// The pinyin g2pM knows for a character, the default first.
+pub fn readings(c: char) -> &'static [&'static str] {
+    model().cedict.get(&c).map_or(&[], Vec::as_slice)
+}
+
 /// One marked phone string per input character. Unknown characters have
-/// empty strings so the caller can keep the surrounding words.
-pub fn phonemize(text: &str, words: &[Option<usize>]) -> Vec<String> {
+/// empty strings so the caller can keep the surrounding words. `known` readings
+/// take the place of g2pM's.
+fn phonemize(text: &str, words: &[Option<usize>], known: &[Option<&str>]) -> Vec<String> {
     let m = model();
     // g2pM sees the whole string (punctuation included) as context; keep
     // that, so predictions match the reference implementation.
@@ -263,6 +319,9 @@ pub fn phonemize(text: &str, words: &[Option<usize>]) -> Vec<String> {
         for (&t, cls) in poly.iter().zip(preds) {
             readings[t - 1] = Some(m.classes[cls]);
         }
+    }
+    for (reading, known) in readings.iter_mut().zip(known) {
+        *reading = known.or(*reading);
     }
 
     let citation_tones: Vec<_> = readings

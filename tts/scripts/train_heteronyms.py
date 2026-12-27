@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import unicodedata
 
 import numpy as np
 from scipy.optimize import minimize
@@ -76,7 +78,8 @@ def mine(corpus, inventory, cap, recover=None):
     candidates = set()
     for word, readings in counts.items():
         if (sum(readings.values()) >= 32 and len(readings) >= 2
-                and readings.most_common(2)[1][1] >= 5 and word.isalpha()
+                and readings.most_common(2)[1][1] >= 5
+                and all(unicodedata.category(c)[0] in 'LM' for c in word)
                 and all(p.lstrip('ˈˌ').rstrip('ꜜ').rstrip('0123456789') in inventory
                         for label in readings for p in label.split())):
             candidates.add(word)
@@ -102,13 +105,11 @@ def mine(corpus, inventory, cap, recover=None):
 
 def extract(rows, command, language):
     samples, stats = defaultdict(list), Counter()
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          encoding='utf-8') as proc:
-        for text, (split, words, labels, hits) in rows.items():
-            print(json.dumps({'text': text}), file=proc.stdin, flush=True)
-            line = proc.stdout.readline()
-            if not line:
-                raise RuntimeError('Frontend exited before replying')
+    texts = tempfile.TemporaryFile('w+', encoding='utf-8')
+    texts.writelines(json.dumps({'text': text}) + '\n' for text in rows)
+    texts.seek(0)
+    with subprocess.Popen(command, stdin=texts, stdout=subprocess.PIPE, encoding='utf-8') as proc:
+        for (split, words, labels, hits), line in zip(rows.values(), proc.stdout, strict=True):
             result = json.loads(line)
             if 'error' in result:
                 stats['errors'] += 1
@@ -133,8 +134,8 @@ def extract(rows, command, language):
                     samples[word].append((split, labels[i], baseline[i], vectors[i]))
             if stats['aligned'] % 5000 == 0:
                 print(stats, flush=True)
-    if proc.returncode or not samples:
-        raise RuntimeError(f'Frontend failed or no aligned examples: {stats}')
+    if proc.returncode:
+        raise RuntimeError(f'Frontend failed: {stats}')
     return samples, stats
 
 
@@ -250,17 +251,20 @@ def main():
     parser.add_argument('--strict', action='store_true', help='Reproduce v32 raw-count-only alignment')
     parser.add_argument('--cap', type=int, default=800, help='Sentence cap per spelling')
     parser.add_argument('--budget', type=int, default=150000, help='Maximum parameters')
-    parser.add_argument('--frontend', nargs=argparse.REMAINDER, required=True,
-                        help='Last argument: node scripts/pizza_frontend.mjs BUNDLE ESPEAK_DIR')
+    parser.add_argument('--voice', type=Path, help='exported voice without heads, for the public front end')
+    parser.add_argument('--frontend', nargs=argparse.REMAINDER,
+                        help='Last argument: a command from {text} rows to pizza_frontend replies; the public front end if missing')
     args = parser.parse_args()
-    if not args.frontend or args.cap <= 0 or args.budget < 0:
-        parser.error('Need a frontend command, positive cap and nonnegative budget')
+    if bool(args.frontend) == bool(args.voice) or args.cap <= 0 or args.budget < 0:
+        parser.error('Need either --voice or --frontend, a positive cap and nonnegative budget')
     path = Path(__file__).resolve().parents[1] / 'pizza/inventories' / (args.language + '.json')
     inventory = json.loads(path.read_text(encoding='utf-8'))
     if inventory['language'] != args.language:
         parser.error('Inventory language mismatch')
     rows = mine(args.corpus, set(inventory['phones']), args.cap, tokenizer(args.language, args.strict))
-    samples, stats = extract(rows, args.frontend, args.language) if rows else ({}, {})
+    if args.voice:
+        from pizza.adapt_public import front
+    samples, stats = extract(rows, args.frontend or front(args.voice), args.language) if rows else ({}, {})
     publish(samples, stats, args.language, args.out, args.budget)
 
 

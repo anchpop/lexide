@@ -160,60 +160,32 @@ def train(args, data, out):
 
 
 def publish(args, data, out):
-    if not (args.yap and args.labels and args.espeak):
-        raise ValueError("public adaptation requires --yap, --labels and --espeak")
-    export = [
-        "scripts/export_v33.py",
-        "--codec",
-        out / "codec.pt",
-        "--student",
-        out / "student.pt",
-        "--corrector",
-        out / "corrector.pt",
-        "--renderer",
-        out / "renderer/inference.pt",
-    ]
-    # Keep an unadapted, full precision teacher. Mine on its headless int8
-    # counterpart so pooled features and eSpeak match the deployed frontend.
-    headless = out / "yap-int8.safetensors"
-    python(*export, "--out", out / "yap.safetensors")
-    python(*export, "--out", headless, "--int8")
-    heads, student = out / "v33-heads.json", out / "public-encoder.safetensors"
+    """The voice for typed text: a copy of the shared encoder adapted to the public front end, without yap's hints.
+    Pronunciation heads first learn from yap which reading of an ambiguous spelling the context asks for."""
+    if not (args.yap and args.labels):
+        raise ValueError("public adaptation requires --yap and --labels")
+    parts = [("codec", "codec.pt"), ("student", "student.pt"), ("corrector", "corrector.pt"), ("renderer", "renderer/inference.pt")]
+    export = ["scripts/export_v33.py", *(x for name, file in parts for x in ("--" + name, out / file)), "--int8"]
+    # The unadapted voice, which reads yap's grams.
+    voice, heads, student = out / "yap-int8.safetensors", out / "heads.json", out / "public-encoder.safetensors"
+    python(*export, "--out", voice)
+    if not heads.exists():
+        invoke("cargo", "build", "--manifest-path", "runtime/Cargo.toml", "--release", "--example", "pizza_frontend")
+        invoke("cargo", "build", "--manifest-path", "frontends/Cargo.toml", "--release", "--example", "pairs")
+        python("scripts/train_heteronyms.py", "--language", LANGUAGE, "--corpus", args.yap, "--out", heads, "--voice", voice)
     # The exporter validates the speech, BERT and classifier digests on reuse.
     if not student.exists():
-        if not os.environ.get("PIZZA_FRONTEND_BIN"):
-            invoke(
-                "cargo", "build", "--manifest-path", "runtime/Cargo.toml", "--release", "--example", "pizza_frontend"
-            )
-        frontend = ["--frontend", "node", "scripts/pizza_frontend.mjs", headless, args.espeak]
-        python("scripts/train_heteronyms.py", "--language", LANGUAGE, "--corpus", args.yap, "--out", heads, *frontend)
-        python(
-            "-m",
-            "pizza.adapt_public",
-            "--teacher",
-            out / "codec.pt",
-            "--corpus",
-            args.yap,
-            "--validation",
-            args.labels / "validation.jsonl",
-            "--heads",
-            heads,
-            "--output",
-            student,
-            "--device",
-            args.device,
-            *(["--steps", 2, "--batch", 4, "--limit", 64, "--held-out", 4] if args.smoke else []),
-            *frontend,
-        )
-    python(
-        *export, "--public-encoder", student, "--heteronyms", heads, "--int8", "--out", out / "public-int8.safetensors"
-    )
+        smoke = ["--steps", 2, "--batch", 4, "--limit", 64, "--held-out", 4] if args.smoke else []
+        python("-m", "pizza.adapt_public", "--teacher", out / "codec.pt", "--corpus", args.yap,
+               "--validation", args.labels / "validation.jsonl", "--output", student, "--device", args.device,
+               "--heads", heads, "--voice", voice, *smoke)
+    python(*export, "--public-encoder", student, "--heteronyms", heads, "--out", out / "public-int8.safetensors")
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", type=Path, required=True)
-    for name in ("tiny", "labels", "yap", "espeak"):
+    for name in ("tiny", "labels", "yap"):
         p.add_argument("--" + name, type=Path)
     p.add_argument("--device", default="cuda")
     p.add_argument("--smoke", action="store_true")

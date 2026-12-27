@@ -16,7 +16,7 @@ globalThis.fetch = async url => new Response(await readFile(new URL(url)), {
 })
 const {loadEspeak} = await import(pathToFileURL(resolve(dir, 'index.mjs')))
 const binary = fileURLToPath(new URL('../runtime/target/release/examples/pizza_frontend', import.meta.url))
-const child = spawn(process.env.PIZZA_FRONTEND_BIN || binary, [bundle, ...options], {stdio: ['pipe', 'pipe', 'inherit']})
+const child = spawn(process.env.PIZZA_FRONTEND_BIN || binary, [bundle, ...options], {stdio: ['pipe', 'pipe', 'inherit'], env: {...process.env, PIZZA_GREET: '1'}})
 const replies = createInterface({input: child.stdout})[Symbol.asyncIterator]()
 async function receive() {
   const {done, value} = await replies.next()

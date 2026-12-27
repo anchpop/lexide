@@ -12,7 +12,7 @@ pub fn words(text: &str) -> Vec<Gram> {
                 let word = fields.next()?;
                 let ipa = fields.next()?;
                 let count = fields.next()?.parse::<f64>().ok()?;
-                Some((word, (14. - count.ln(), ipa)))
+                Some((word.into(), (14. - count.ln(), ipa)))
             })
             .collect()
     });

@@ -42,6 +42,15 @@ impl WebVoice {
         let grams: Vec<Gram> = serde_json::from_str(grams)?;
         samples(self.0.speak(&grams, &serde_json::from_str(options)?))
     }
+    /// Speaks a text front end's grams.
+    #[wasm_bindgen(js_name = speakFrontEnd)]
+    pub fn speak_front_end(&self, grams: &str, options: &str) -> Result<Vec<f32>, JsError> {
+        let grams = serde_json::from_str(grams)?;
+        samples(
+            self.0
+                .speak_front_end(grams, &serde_json::from_str(options)?),
+        )
+    }
     /// Speaks text given espeak's output for each of its `chunks`.
     #[wasm_bindgen(js_name = speakText)]
     pub fn speak_text(

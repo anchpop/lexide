@@ -157,11 +157,20 @@ impl PizzaVoice {
         ipa: &[String],
         options: &super::PizzaOptions,
     ) -> Result<crate::Audio, String> {
-        let mut grams = self
-            .espeak
-            .as_ref()
-            .ok_or("this voice does not read espeak's phones")?
-            .grams(text, ipa)?;
+        let espeak = self.espeak.as_ref();
+        self.speak_front_end(
+            espeak
+                .ok_or("this voice does not read espeak's phones")?
+                .grams(text, ipa)?,
+            options,
+        )
+    }
+    /// Speaks what a text front end made of typed text, with the readings the learned heads choose.
+    pub fn speak_front_end(
+        &self,
+        mut grams: Vec<Gram>,
+        options: &super::PizzaOptions,
+    ) -> Result<crate::Audio, String> {
         let (input, features) = self.prepare_site(&mut grams, true)?;
         self.synthesize(input, &features, options)
     }

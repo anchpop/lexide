@@ -1,7 +1,7 @@
 //! Lowest-cost segmentation. An unknown character costs more than an uncommon
 //! word, and always advances the cursor. Entries return in text order.
 use std::collections::HashMap;
-pub type Dictionary = HashMap<&'static str, (f64, &'static str)>;
+pub type Dictionary = HashMap<String, (f64, &'static str)>;
 pub fn entries<'a>(text: &'a str, dict: &Dictionary) -> Vec<(&'a str, Option<&'static str>)> {
     let offsets: Vec<_> = text
         .char_indices()

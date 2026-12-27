@@ -1,4 +1,4 @@
-"""Distill the *finished* speech encoders on corrected browser inputs.
+"""Distill the *finished* speech encoders on what the public text front end gives.
 
 The teacher is a finished v33 codec.pt, whose text encoder every later stage shares, or an FP32 v32 bundle;
 the speech model, codec, predictor and renderer are not updated here. No pronunciation
@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import random
 import subprocess
+import sys
 
 import torch
 from torch import nn
@@ -65,54 +66,55 @@ def inputs(p, public=False):
     return (torch.tensor(p.ids), lex, torch.tensor(p.word), torch.tensor([word_bytes(w) for w in p.words]))
 
 
+def front(voice=None, heads=None):
+    """The command that turns {"text"} rows into rows with the "grams" the public voice reads, or an "error". With a
+    voice, it also gives the runtime's word features ("features"), and the readings its ``heads`` choose ("corrected")."""
+    root = Path(__file__).resolve().parents[1]
+    if LANGUAGE in ("hin", "zho-hans", "jpn", "kor", "tha"):
+        command = f"{root}/frontends/target/release/examples/pairs {LANGUAGE}"
+    else:
+        command = f"LANGUAGE_CODE={LANGUAGE} {sys.executable} {root}/plain/stock_espeak.py /dev/stdin /dev/stdout"
+    if voice:
+        command += f" | {root}/runtime/target/release/examples/pizza_frontend {voice.resolve()}"
+        command += f" {heads.resolve()} --no-features" if heads else ""
+    return ["bash", "-o", "pipefail", "-c", command]
+
+
 def pairs(rows, command, bert, max_tokens):
     out, stats, pending = [], Counter(), []
 
     def flush():
-        context = bert.encode([(t.words, t.ids, t.word) for t, *_ in pending]).cpu()
-        for (t, s, features, alignment), h in zip(pending, context):
-            out.append(((*inputs(t), h[: len(t.words)].clone()), (*inputs(s, True), features), alignment))
+        context = bert.encode([(x.words, x.ids, x.word) for t, s, _ in pending for x in (t, s)]).cpu()
+        for (t, s, alignment), h, g in zip(pending, context[::2], context[1::2]):
+            out.append(((*inputs(t), h[: len(t.words)].clone()), (*inputs(s, True), g[: len(s.words)].clone()), alignment))
         pending.clear()
 
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8") as proc:
-        for row in rows:
-            try:
-                teacher = tokenize(row["grams"])
-            except (ValueError, IndexError, KeyError):
-                stats["invalid_yap"] += 1
-                continue
-            if not teacher.words or len(teacher) > max_tokens:
-                stats["length"] += 1
-                continue
-            print(json.dumps({"text": row["text"]}), file=proc.stdin, flush=True)
-            response = json.loads(proc.stdout.readline())
-            if "error" in response:
-                stats["frontend_errors"] += 1
-                continue
-            student = tokenize(response["corrected"])
-            if not student.words or len(student) > max_tokens:
-                stats["length"] += 1
-                continue
-            features = torch.tensor(response["features"], dtype=torch.float32)
-            if (
-                [w or "" for w in student.words] != [w or "" for w in response["words"]]
-                or features.shape != (len(student.words), tiny.WIDTH)
-                or not torch.isfinite(features).all()
-            ):
-                raise ValueError("runtime and training word/feature alignment differ")
-            alignment = shared(teacher.ids, student.ids)
-            if len(alignment) < 0.90 * max(len(student), len(teacher)):
-                stats["unaligned"] += 1
-                continue
-            stats["accepted"] += 1
-            stats["corrected"] += response["grams"] != response["corrected"]
-            pending.append((teacher, student, features, alignment))
-            if len(pending) == 64:
-                flush()
-        if pending:
+    texts = "".join(json.dumps({"text": row["text"]}) + "\n" for row in rows)
+    replies = subprocess.run(command, input=texts, stdout=subprocess.PIPE, encoding="utf-8", check=True).stdout
+    for row, reply in zip(rows, map(json.loads, replies.split("\n")[:-1]), strict=True):
+        if "error" in reply:
+            stats["frontend_errors"] += 1
+            continue
+        try:
+            # "corrected": the pronunciation heads' choice, where the front end has them.
+            teacher, student = tokenize(row["grams"]), tokenize(reply.get("corrected", reply["grams"]))
+        except (ValueError, IndexError, KeyError):
+            stats["invalid"] += 1
+            continue
+        if not teacher.words or not student.words or max(len(teacher), len(student)) > max_tokens:
+            stats["length"] += 1
+            continue
+        alignment = shared(teacher.ids, student.ids)
+        if len(alignment) < 0.90 * max(len(student), len(teacher)):
+            stats["unaligned"] += 1
+            continue
+        stats["accepted"] += 1
+        stats["same_phones"] += teacher.ids == student.ids
+        pending.append((teacher, student, alignment))
+        if len(pending) == 64:
             flush()
-    if proc.returncode:
-        raise RuntimeError(f"frontend exited with status {proc.returncode}")
+    if pending:
+        flush()
     print(json.dumps(stats), flush=True)
     return out
 
@@ -292,7 +294,7 @@ def fit_shared(teacher, student, optimizer, data, args, provenance):
         **provenance,
         corpus=digest(args.corpus),
         validation=digest(args.validation),
-        heads=digest(args.heads),
+        heads=args.heads and digest(args.heads),
         batch=args.batch,
         limit=args.limit,
         held_out=args.held_out,
@@ -342,19 +344,20 @@ def fit_shared(teacher, student, optimizer, data, args, provenance):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for arg in ("teacher", "corpus", "validation", "heads", "output"):
+    for arg in ("teacher", "corpus", "validation", "output"):
         p.add_argument("--" + arg, required=True, type=Path)
+    p.add_argument("--heads", type=Path, help="pronunciation heads to apply (scripts/train_heteronyms.py)")
+    p.add_argument("--voice", type=Path, help="exported voice to apply them with")
     p.add_argument("--device", default="cuda")
     p.add_argument("--steps", type=int, default=20000)
     p.add_argument("--limit", type=int, default=100000)
     p.add_argument("--held-out", type=int, default=1000)
     p.add_argument("--batch", type=int, default=32)
-    p.add_argument("--frontend", nargs=argparse.REMAINDER, required=True)
     a = p.parse_args()
-    if not a.frontend or min(a.steps, a.batch, a.held_out) < 1 or a.output.exists():
-        p.error("need a frontend, positive steps/batch/held-out and a fresh output")
-    if json.loads(a.heads.read_text())["language"] != LANGUAGE:
-        p.error("heads language mismatch")
+    if min(a.steps, a.batch, a.held_out) < 1 or a.output.exists():
+        p.error("need positive steps/batch/held-out and a fresh output")
+    if bool(a.heads) != bool(a.voice):
+        p.error("--heads and --voice go together")
     torch.manual_seed(32)
     rng = random.Random(32)
     if a.teacher.suffix == ".pt":
@@ -366,7 +369,7 @@ def main():
     teacher.to(a.device).eval().requires_grad_(False)
     optimizer = torch.optim.AdamW(student.parameters(), lr=2.5e-5, weight_decay=0.0)
     rows = select(a.corpus, a.validation, a.limit, rng)
-    data = pairs(rows, [*a.frontend, str(a.heads)], tiny.get(tiny.fingerprint(), a.device), max_tokens)
+    data = pairs(rows, front(a.voice, a.heads), tiny.get(tiny.fingerprint(), a.device), max_tokens)
     del rows
     if len(data) <= a.held_out:
         p.error("too few aligned examples to train and evaluate")
@@ -399,7 +402,7 @@ def main():
     report = dict(
         hints=False,
         bert=digest(tiny.root() / "model.safetensors"),
-        heads_sha256=digest(a.heads),
+        heads_sha256=a.heads and digest(a.heads),
         **provenance,
         steps=a.steps,
         train=n_train,

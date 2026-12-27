@@ -44,7 +44,7 @@ from . import filtering, filter_reports
 from .filtering import spelling
 from .frame_cache import load_frame
 from .prepare import extract
-from .text import LANGUAGE, PHONE_SET, UNK, frontend_fingerprint, lost_punctuation, spells, tokenize
+from .text import LANGUAGE, PHONE_SET, UNK, VOWEL_SET, VOWELS, frontend_fingerprint, lost_punctuation, spells, tokenize
 
 # An alignment this unsure means the clip does not say what the text says
 # (a misread, a skipped word): leave it out rather than teach it.
@@ -75,6 +75,14 @@ class FrameMatrixRecognizer:
         for members in self.spelled.values():
             if len(members) > 1:
                 self.matrix[:, members] = np.logaddexp.reduce(self.matrix[:, members], axis=1, keepdims=True)
+        self.free = self.matrix
+        # It hears some of g2p's diphthongs as two vowels (Portuguese eʊ). One is found by its onset, and lasts until
+        # the next phone's.
+        for phone in VOWELS:
+            if len(phone) == 2 and phone[0] in self.index and phone[1] in VOWEL_SET:
+                heard = [self.matrix[:, self.index[p]] for p in (phone, phone[0]) if p in self.index]
+                self.index[phone] = self.matrix.shape[1]
+                self.matrix = np.column_stack((self.matrix, np.logaddexp.reduce(heard)))
         self.blank = int(head["blank_id"])
 
     def label(self, symbol):
@@ -90,9 +98,9 @@ class FrameMatrixRecognizer:
 
     def heard(self):
         """How many phones the recognizer hears without the script (likely ones, runs collapsed)."""
-        best = self.matrix.argmax(1)
+        best = self.free.argmax(1)
         starts = (best != self.blank) & np.r_[True, best[1:] != best[:-1]]
-        return int((np.exp(self.matrix[np.arange(len(best)), best]) > 0.5)[starts].sum())
+        return int((np.exp(self.free[np.arange(len(best)), best]) > 0.5)[starts].sum())
 
 
 def build_one(job):

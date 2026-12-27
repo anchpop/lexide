@@ -1,7 +1,7 @@
 """Export a v33 model from exactly one training lineage. Set PIZZA_TINY to its BERT directory.
 
-For a public bundle pass both --public-encoder and --heteronyms; without them
-this exports the unadapted model, e.g. for generating adaptation inputs.
+For a public bundle pass --public-encoder, and the --heteronyms it was adapted
+with if any; without them this exports the unadapted model, which reads yap grams.
 """
 import argparse
 import json
@@ -67,7 +67,7 @@ def public_encoder(path, weights, manifest):
         meta = json.loads(f.metadata()['manifest'])
         if (meta['hints'] is not False or meta['bert'] != digest(tiny.root() / 'model.safetensors')
                 or meta['tiny_sha256'] != manifest['tinySha256'] or meta['codec_sha256'] != manifest['parents']['codec.pt']
-                or meta['heads_sha256'] != manifest['headsSha256']):
+                or meta['heads_sha256'] != manifest.get('headsSha256')):
             raise ValueError('Encoder was not adapted on this codec, BERT and classifier')
         if set(f.keys()) != {name for name in weights if name.startswith('encoder.')}:
             raise ValueError('Require exactly one complete shared student encoder')
@@ -103,8 +103,6 @@ def main():
     parser.add_argument('--int8', action='store_true')
     parser.add_argument('--parity', type=Path, metavar='SCRIPT', help='script rows with grams: also write OUT.parity.json for the Rust tests')
     args = parser.parse_args()
-    if args.public_encoder and not args.heteronyms:
-        parser.error('--public-encoder requires --heteronyms')
     torch.set_num_threads(2)
     identity = tiny.fingerprint()
     parents = {'codec.pt': digest(args.codec)}

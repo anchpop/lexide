@@ -18,6 +18,15 @@ pub struct Spec {
     split: HashMap<String, Vec<String>>,
     fold: HashMap<String, String>,
     rename: HashMap<String, String>,
+    /// A stress mark is on one vowel, not repeated on each vowel that directly follows.
+    #[serde(default)]
+    one_stress: bool,
+    /// Only the last word before a pause is stressed.
+    #[serde(default)]
+    phrase_stress: bool,
+    /// Phone sequences the voice's labels write otherwise; "#" is the word's end.
+    #[serde(default)]
+    rewrites: Vec<(Vec<String>, Vec<String>)>,
 }
 
 pub struct Espeak {
@@ -213,10 +222,7 @@ impl Espeak {
                     let trace =
                         strip_switches(ipa.next().ok_or("fewer phonemizations than chunks")?);
                     // A word whose every sound the voice lacks has no phones left: leave it out.
-                    let phones: Vec<String> = words(&trace)
-                        .map(|w| self.word_phones(w))
-                        .filter(|w| !w.is_empty())
-                        .collect();
+                    let phones = self.phrase_phones(words(&trace));
                     (
                         words(s).map(String::from).collect(),
                         "X",
@@ -320,31 +326,103 @@ impl Espeak {
         out.iter().map(|s| self.fold(s)).collect()
     }
 
-    fn word_phones(&self, word: &str) -> String {
+    /// `units` with the first rewrite that fits at each place applied. What a rule leaves as it was at its end is only
+    /// context. A stress stays in its place, or goes on the first vowel if the rule changes the number of phones.
+    fn rewritten(&self, units: Vec<Unit>) -> Vec<Unit> {
+        let (mut out, mut rest) = (vec![], &units[..]);
+        while let Some(first) = rest.first() {
+            let rule = self.spec.rewrites.iter().find(|(old, _)| {
+                rest.len() >= old.len() && old.iter().zip(rest).all(|(p, u)| *p == u.phone)
+            });
+            let Some((old, new)) = rule else {
+                out.push(first.clone());
+                rest = &rest[1..];
+                continue;
+            };
+            let context = old[1..]
+                .iter()
+                .rev()
+                .zip(new.iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let new = &new[..new.len() - context];
+            let (matched, after) = rest.split_at(old.len() - context);
+            let stress: String = matched.iter().map(|u| u.stress.as_str()).collect();
+            let carrier = new.iter().position(|p| self.vowel(p)).unwrap_or(0);
+            out.extend(new.iter().enumerate().map(|(i, phone)| Unit {
+                stress: if new.len() == matched.len() {
+                    matched[i].stress.clone()
+                } else if i == carrier {
+                    stress.clone()
+                } else {
+                    String::new()
+                },
+                phone: phone.clone(),
+            }));
+            rest = after;
+        }
+        out
+    }
+
+    /// The phones of each of espeak's words between two pauses.
+    fn phrase_phones<'a>(&self, words: impl Iterator<Item = &'a str>) -> Vec<String> {
+        let units = self.rewritten(words.flat_map(|w| self.word_units(w)).collect());
+        let mut out: Vec<String> = units
+            .split(|u| u.phone == "#")
+            .map(|word| self.merged(word.to_vec()))
+            .filter(|w| !w.is_empty())
+            .collect();
+        if self.spec.phrase_stress
+            && let Some((_, before)) = out.split_last_mut()
+        {
+            for word in before {
+                word.retain(|c| !matches!(c, 'ˈ' | 'ˌ'));
+            }
+        }
+        out
+    }
+
+    /// One espeak word's units, and its end.
+    fn word_units(&self, word: &str) -> Vec<Unit> {
         let mut units: Vec<Unit> = vec![];
         for raw in word.split('_') {
-            let stress: String = raw.chars().filter(|c| matches!(c, 'ˈ' | 'ˌ')).collect();
+            let mut stress: String = raw.chars().filter(|c| matches!(c, 'ˈ' | 'ˌ')).collect();
             let bare: String = raw
                 .chars()
                 .filter(|c| !matches!(c, 'ˈ' | 'ˌ' | '-'))
                 .collect();
             for piece in self.units(&bare) {
                 let split = self.inventory_phones(&piece);
-                let carrier = split.iter().position(|p| self.vowel(p)).unwrap_or(0);
-                for (i, phone) in split.into_iter().enumerate() {
-                    let inherited = match units.last() {
-                        Some(prev) if self.vowel(&prev.phone) && self.vowel(&phone) => {
-                            prev.stress.clone()
-                        }
-                        _ => String::new(),
-                    };
-                    let stress = if i == carrier && !stress.is_empty() {
+                let vowel = split.iter().position(|p| self.vowel(p));
+                units.extend(split.into_iter().enumerate().map(|(i, phone)| Unit {
+                    stress: if i == vowel.unwrap_or(0) {
                         stress.clone()
                     } else {
-                        inherited
-                    };
-                    units.push(Unit { stress, phone });
+                        String::new()
+                    },
+                    phone,
+                }));
+                if vowel.is_some() && self.spec.one_stress {
+                    stress.clear();
                 }
+            }
+        }
+        units.push(Unit {
+            stress: String::new(),
+            phone: "#".into(),
+        });
+        units
+    }
+
+    fn merged(&self, mut units: Vec<Unit>) -> String {
+        for i in 1..units.len() {
+            let (before, unit) = (units[i - 1].clone(), &units[i]);
+            if !self.spec.one_stress
+                && unit.stress.is_empty()
+                && self.vowel(&before.phone)
+                && self.vowel(&unit.phone)
+            {
+                units[i].stress = before.stress;
             }
         }
         let mut out: Vec<Unit> = vec![];
@@ -417,15 +495,27 @@ mod tests {
             split: HashMap::new(),
             fold: HashMap::new(),
             rename: HashMap::new(),
+            one_stress: false,
+            phrase_stress: false,
+            rewrites: vec![],
         };
         let espeak = Espeak::new(
             spec,
             &["a", "i", "u", "e", "m", "j", "l", "v", "s"].map(String::from),
         );
         // Spanish ʎ, Portuguese geminate m, Russian w and an unknown ʔ (dropped).
-        assert_eq!(espeak.word_phones("s_ˈa_ʎ_e"), "s ˈa j e");
-        assert_eq!(espeak.word_phones("ʤ_ˈi_mː_i"), "ˈi m i");
-        assert_eq!(espeak.word_phones("w_ˈa_ʔ_s"), "u ˈa s");
+        assert_eq!(
+            espeak.phrase_phones(["s_ˈa_ʎ_e"].into_iter()).join(" # "),
+            "s ˈa j e"
+        );
+        assert_eq!(
+            espeak.phrase_phones(["ʤ_ˈi_mː_i"].into_iter()).join(" # "),
+            "ˈi m i"
+        );
+        assert_eq!(
+            espeak.phrase_phones(["w_ˈa_ʔ_s"].into_iter()).join(" # "),
+            "u ˈa s"
+        );
         let grams = espeak.grams("ʔa sa", &["ʔ s_ˈa".into()]).unwrap();
         assert_eq!(grams[0].phonemes, "s ˈa");
     }

@@ -6,7 +6,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for line in io::stdin().lock().lines() {
         let row: serde_json::Value = serde_json::from_str(&line?)?;
         let text = row["text"].as_str().ok_or("expected text")?;
-        let mut grams = serde_json::to_value(pizza_frontend::grams(&language, text)?)?;
+        let grams = match pizza_frontend::grams(&language, text) {
+            Ok(grams) => grams,
+            Err(error) => {
+                writeln!(
+                    out,
+                    "{}",
+                    serde_json::json!({"text": text, "error": error.to_string()})
+                )?;
+                continue;
+            }
+        };
+        let mut grams = serde_json::to_value(grams)?;
         // Python buckets corpus counts as integers. Runtime grams also accept fractional counts.
         for gram in grams.as_array_mut().unwrap() {
             gram["count"] = 0.into();

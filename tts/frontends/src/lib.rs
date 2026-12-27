@@ -7,13 +7,13 @@ use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 #[cfg(feature = "hin")]
 mod hindi;
 #[cfg(feature = "jpn")]
-mod japanese;
+pub mod japanese;
 #[cfg(feature = "kor")]
 mod korean;
 #[cfg(feature = "zho-hans")]
-mod mandarin;
+pub mod mandarin;
 #[cfg(any(feature = "jpn", feature = "tha"))]
-mod segment;
+pub mod segment;
 #[cfg(feature = "tha")]
 mod thai;
 
@@ -104,35 +104,9 @@ fn hindi_words(text: &str) -> Vec<Gram> {
 
 #[cfg(feature = "zho-hans")]
 fn mandarin_words(text: &str) -> Vec<Gram> {
-    static WORDS: OnceLock<HashSet<&str>> = OnceLock::new();
-    let dict = WORDS.get_or_init(|| include_str!("mandarin/data/words.txt").lines().collect());
-    let bounds: Vec<_> = text
-        .char_indices()
-        .map(|(i, _)| i)
-        .chain([text.len()])
-        .collect();
-    let mut spans = Vec::new();
-    let mut owners = Vec::new();
-    let mut i = 0;
-    while i + 1 < bounds.len() {
-        let end = (i + 2..=(i + 12).min(bounds.len() - 1))
-            .rev()
-            .find(|&end| dict.contains(&text[bounds[i]..bounds[end]]))
-            .unwrap_or(i + 1);
-        owners.resize(end, Some(spans.len()));
-        spans.push(i..end);
-        i = end;
-    }
-    let phones = mandarin::phonemize(text, &owners);
-    spans
+    mandarin::words(text)
         .into_iter()
-        .map(|span| {
-            gram(
-                &text[bounds[span.start]..bounds[span.end]],
-                phones[span].join(" "),
-                "X",
-            )
-        })
+        .map(|(word, phones)| gram(&word, phones, "X"))
         .collect()
 }
 
@@ -161,6 +135,9 @@ fn expand(text: &str, digits: &str, letters: &str) -> String {
     }
     out
 }
+
+/// No word reaches across these.
+pub const PUNCTUATION: &str = ".,?!;:—–…()[]。，、？！；：「」『』（）।॥‘’“”«»\"'";
 
 pub fn grams(language: &str, text: &str) -> Result<Vec<Gram>, String> {
     let (normalized, analyze): (String, fn(&str) -> Vec<Gram>) = match language {
@@ -214,8 +191,7 @@ pub fn grams(language: &str, text: &str) -> Result<Vec<Gram>, String> {
     let mut out = Vec::new();
     let mut start = 0;
     for (i, ch) in normalized.char_indices() {
-        if ".,?!;:—–…()[]。，、？！；：「」『』（）।॥‘’“”«»\"'".contains(ch)
-        {
+        if PUNCTUATION.contains(ch) {
             out.extend(analyze(&normalized[start..i]));
             out.push(gram(&ch.to_string(), String::new(), "PUNCT"));
             start = i + ch.len_utf8();

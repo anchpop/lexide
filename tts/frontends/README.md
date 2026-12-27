@@ -25,16 +25,23 @@ the validation-excluded distillation rows.
 
 - Hindi embeds the schwa classifier and uses the ported Hindi stress rules.
 - Mandarin embeds the g2pM network, character readings and pinyin-to-IPA
-  tables from g2p. `tools/mandarin_words.py` extracts word spellings from
-  training JSONL for segmentation and word-sensitive tone sandhi.
-- Japanese uses JPreprocess 0.15's NAIST tokenizer offline to collect the
-  most frequent dictionary entry for each observed surface, plus isolated
-  kana and common-block kanji. Pipe raw sentences, one per line, into
-  `cargo run --release --manifest-path tools/japanese-dictionary/Cargo.toml`.
+  tables from g2p. `data/words.txt` lists the written words, for segmentation
+  and word-sensitive tone sandhi, with Yap's reading where g2pM usually gets
+  the word wrong (mostly neutral tones: 喜欢, 朋友). Rebuild it by piping the
+  validation-excluded Yap rows into
+  `cargo run --release --example mandarin_words`, which also reports the
+  held-out words read right (0.98, against 0.91 for g2pM alone).
+- Japanese starts from JPreprocess 0.15's NAIST analysis of each training
+  sentence and rereads the words that Yap reads differently. The table keeps
+  the most frequent analysis of each spelling, plus isolated kana and
+  common-block kanji, then gains the short phrases that its words get wrong on
+  their own (一人, 何の). Pipe the validation-excluded Yap rows into
+  `cargo run --release --manifest-path tools/japanese-dictionary/Cargo.toml`;
+  it holds out one sentence in 40 and reports how many the table reads right
+  (0.97, against 0.92 for single words and 0.95 for the full NAIST dictionary).
   The browser segments using these entries, then runs JPreprocess's NJD
   pronunciation, accent and devoicing rules on the phrase. Each accent phrase
-  becomes one gram, including its attached particles and auxiliaries. A single dictionary
-  analysis per surface limits homograph and unfamiliar name coverage.
+  becomes one gram, including its attached particles and auxiliaries.
 - Korean uses g2pk2 to precompute isolated irregular readings for the observed
   Hangul words. Run `tools/korean_dictionary.py` on training JSONL using
   g2p's pinned Korean environment and `python/korean` on `PYTHONPATH`.
