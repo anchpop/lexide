@@ -51,8 +51,10 @@ def prepare(args, data):
         raise FileExistsError("prepared dataset already exists; use a fresh root to rebuild")
     check_selection(args.labels, args.legacy_unfiltered)
     (data / "tiny").mkdir(exist_ok=True, parents=True)
-    for f in ("config.json", "vocab.txt", "model.safetensors"):
-        shutil.copyfile(args.tiny / f, data / "tiny" / f)
+    for f in ("config.json", "vocab.txt", "model.safetensors", "tokenizer_config.json", "factors.pt"):
+        # Stock BERTs lack the last two; pizza.bert writes them.
+        if f not in ("tokenizer_config.json", "factors.pt") or (args.tiny / f).exists():
+            shutil.copyfile(args.tiny / f, data / "tiny" / f)
     # Never mix an older eng_sentences.jsonl into this corpus. A single current
     # export is authoritative. The held-out recording texts are excluded by key.
     validation = args.labels / "validation.jsonl"
@@ -218,8 +220,6 @@ def main():
     p.add_argument("--legacy-unfiltered", action="store_true", help="prepare from legacy labels without local filtering")
     p.add_argument("--through", choices=["prepare", "encoder", *SCHEDULE, "renderer", "public"], default="renderer")
     args = p.parse_args()
-    if LANGUAGE != "eng":
-        p.error("v33 is the English experiment; set PIZZA_LANGUAGE=eng")
     data, out = args.root / "data", args.root / "out"
     os.environ["PIZZA_TINY"] = str((data / "tiny").resolve())
     os.environ["HF_HUB_OFFLINE"] = "1"

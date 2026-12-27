@@ -2,10 +2,11 @@
 
 import argparse
 import json
+import multiprocessing
 import os
 import sys
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -15,32 +16,11 @@ from parselmouth.praat import call
 from scipy.ndimage import median_filter, minimum_filter1d
 from scipy.signal import resample_poly
 from pizza import filter_reports
-from pizza.text import ALWAYS_VOICED, SONORANTS, SYMBOL_TO_ID, SYMBOLS, VOWELS
+from pizza.text import ALWAYS_VOICED, PHONES, SONORANTS, SYMBOL_TO_ID, SYMBOLS, VOWELS
 
 HOP = 256 / 24000
 LIMIT = np.log(2) * 2 / 12
-OBSTRUENTS = {
-    "t",
-    "s",
-    "d",
-    "k",
-    "z",
-    "ð",
-    "h",
-    "b",
-    "p",
-    "f",
-    "v",
-    "ɡ",
-    "ʃ",
-    "θ",
-    "dʒ",
-    "tʃ",
-    "ʒ",
-    "ʔ",
-    "x",
-    "ɬ",
-}
+OBSTRUENTS = set(PHONES) - set(VOWELS) - set(SONORANTS)
 
 
 VOICED_IDS = sorted({SYMBOL_TO_ID[v] for v in ALWAYS_VOICED + SONORANTS})
@@ -72,10 +52,16 @@ def spans(mask):
     return zip(changes[::2], changes[1::2])
 
 
+def pulses(snd, cc):
+    """Times of the glottal pulses; a clip without a voiced sound has none."""
+    points = call([snd, cc], "To PointProcess (cc)")
+    return call(points, "To Matrix").values.ravel() if call(points, "Get number of points") else np.zeros(0)
+
+
 def pulse_pitch(wave, n):
     snd = parselmouth.Sound(wave, 24000)
     cc = snd.to_pitch_cc(time_step=0.005, pitch_floor=25, pitch_ceiling=650, voicing_threshold=0.4)
-    times = call(call([snd, cc], "To PointProcess (cc)"), "To Matrix").values.ravel()
+    times = pulses(snd, cc)
     t = np.arange(n) * HOP
     k = np.rint((t - cc.x1) / cc.dx).astype(int)
     cand = cc.selected_array[np.clip(k, 0, cc.nx - 1)]
@@ -93,8 +79,18 @@ def pulse_pitch(wave, n):
 OTHER, MODAL, RECOVERED, CREAK, UNKNOWN = range(5)
 
 
-def probes(pair):
-    root, row = pair
+def wave16k(root, row):
+    return resample_poly(torch.load(root / row["path"], weights_only=True)["wave"].float().numpy(), 2, 3)
+
+
+def finish(job):
+    root, row, probs, dest = job
+    torch.set_num_threads(1)
+    row, rec, hz, strength, cross = probes(root, row)
+    return label(row, rec, *classify(row, rec, probs, hz, strength, cross), dest)
+
+
+def probes(root, row):
     rec = torch.load(root / row["path"], weights_only=True)
     wave = rec["wave"].float().numpy()
     pitch = parselmouth.Sound(wave, 24000).to_pitch_ac(time_step=0.005, pitch_floor=40, pitch_ceiling=500)
@@ -108,7 +104,7 @@ def probes(pair):
     j = np.rint((t - cc.x1) / cc.dx).astype(int)
     candidate = cc.selected_array[np.clip(j, 0, cc.nx - 1)]
     cross = np.where((j >= 0) & (j < cc.nx) & (candidate["strength"] >= 0.65), candidate["frequency"], 0.0)
-    return row, rec, resample_poly(wave, 2, 3), hz, strength, cross
+    return row, rec, hz, strength, cross
 
 
 def classify(row, rec, probs, hz, strength, cross):
@@ -147,8 +143,7 @@ def classify(row, rec, probs, hz, strength, cross):
 def pulse_jitter(wave, state, pitch):
     snd = parselmouth.Sound(wave, 24000)
     cc = snd.to_pitch_cc(time_step=0.005, pitch_floor=25, pitch_ceiling=600, voicing_threshold=0.40)
-    pp = call([snd, cc], "To PointProcess (cc)")
-    times = call(pp, "To Matrix").values.ravel()
+    times = pulses(snd, cc)
     t = np.arange(len(state)) * HOP
     k = np.rint((t - cc.x1) / cc.dx).astype(int)
     valid = (k >= 0) & (k < cc.nx)
@@ -185,7 +180,7 @@ def label(row, rec, xstate, modal_pitch, dest):
     assert n == len(hz) == sum(row["durations"])
     phones = np.repeat([SYMBOLS[t] for t in row["tokens"]], row["durations"])
     son = np.isin(phones, VOWELS + SONORANTS)
-    obs = np.array([ph.rstrip("ː") in OBSTRUENTS for ph in phones])
+    obs = np.array([ph in OBSTRUENTS for ph in phones])
     # An aligned consonant onset can precede the acoustic vowel offset.
     edge = np.zeros(n, bool)
     for shift in range(1, 5):
@@ -290,8 +285,6 @@ def main():
         ]
     ):
         ck = torch.load(weights, weights_only=True, map_location="cpu")
-    model = EncoderClassifier(**ck["model_params"]).eval().cuda()
-    model.load_state_dict(ck["net"])
     args.output.mkdir(parents=True, exist_ok=True)
     if (args.output / "annotations.json").exists():
         raise FileExistsError("output already contains a published label set")
@@ -299,15 +292,22 @@ def main():
     root = (args.features / metadata["acoustic_root"]).resolve()
     if not metadata["complete"]:
         raise ValueError("incomplete feature set")
+    pool = ProcessPoolExecutor(max(1, os.cpu_count() // 2), mp_context=multiprocessing.get_context("fork"))
+    list(pool.map(int, range(256)))  # every worker starts before CUDA does
+    model = EncoderClassifier(**ck["model_params"]).eval().cuda()
+    model.load_state_dict(ck["net"])
     for split in ("validation", "train"):
         rows = [json.loads(s) for s in (args.features / f"{split}.jsonl").read_text().split("\n") if s]
         counts = Counter()
         peak = 0.0
-        with ThreadPoolExecutor(4) as pool, torch.inference_mode():
-            for row, rec, x, hz, strength, cross in pool.map(probes, ((root, r) for r in rows), buffersize=12):
-                _, prob = model(torch.from_numpy(x)[None, None].cuda())
-                state, pitch = classify(row, rec, prob.cpu().numpy(), hz, strength, cross)
-                totals, jump = label(row, rec, state, pitch, args.output)
+        with ThreadPoolExecutor(4) as io, torch.inference_mode():
+
+            def creak(pair):
+                row, x = pair
+                return root, row, model(torch.from_numpy(x)[None, None].cuda())[1].cpu().numpy(), args.output
+
+            waves = io.map(lambda row: (row, wave16k(root, row)), rows, buffersize=12)
+            for totals, jump in pool.map(finish, map(creak, waves), buffersize=48):
                 counts.update(totals)
                 peak = max(peak, jump)
         (args.output / f"{split}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))

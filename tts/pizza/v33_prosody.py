@@ -24,13 +24,13 @@ from . import tiny, v33_predictor
 from .adapt_public import inputs
 from .encoder import normalized
 from .text import frontend_fingerprint, tokenize
-from .v33 import SPEAKERS, Flat, atomic, batches, load_codec, pad, text_inputs
+from .v33 import SCALE, SPEAKERS, Flat, atomic, batches, load_codec, pad, text_inputs
 from .v33_data import digest
 from .v33_student import LATENT, Flow, Student, energy_score
 
 TEACHER = "BAAI/bge-m3"
 SENTENCES, READINGS = 300_000, 8
-STEPS = {"teacher": 11000, "student": 40000}
+STEPS = {"teacher": round(11000 * SCALE), "student": 40000}
 RECORDED = 0.15  # of the student's updates are on recordings
 
 

@@ -37,7 +37,7 @@ def pieces(words, tokens, owners, hide=()):
         if index >= n:
             if index != n:
                 raise ValueError("non-contiguous owner indices")
-            result.append("[MASK]" if len(hide) and hide[n] else (words[n] or "[UNK]"))
+            result.append("[MASK]" if len(hide) and hide[n] else (words[n] or "[UNK]").replace("’", "'"))
             indices.append(n)
             n += 1
         elif index < 0 and SYMBOLS[token] in PUNCTUATION:

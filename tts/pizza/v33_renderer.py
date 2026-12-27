@@ -143,8 +143,8 @@ def main():
     if manifest["splits"]["train"]["sha256"] != digest(args.data) or tuple(manifest["speakers"]) != speakers:
         raise ValueError("Training data or speaker order mismatch")
     rows = torch.load(args.data, map_location="cpu", weights_only=True)
-    if not args.smoke and len(rows) != 44963:
-        raise ValueError("Expected full training manifest (44,963 clips)")
+    if len(rows) != manifest["splits"]["train"]["count"]:
+        raise ValueError("Expected the full training manifest")
     for row in rows:
         ident = row["id"]
         wave = torch.load(args.data.parent / "wave" / (ident + ".pt"), weights_only=True, map_location="cpu")

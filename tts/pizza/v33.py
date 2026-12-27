@@ -4,6 +4,7 @@ import argparse
 import copy
 import json
 import math
+import os
 from pathlib import Path
 import time
 
@@ -164,7 +165,15 @@ def atomic(path, obj):
 
 # Number of updates, batch, save interval, scheduler horizon. Retain the 7k
 # predictor checkpoint's original 20k cosine trajectory rather than retiming it.
-SCHEDULE = {"codec": (30000, 48, 2000, 30000), "predictor": (7000, 64, 1000, 20000), "corrector": (5622, 24, 500, 5622)}
+# Those are for the 44,963 English clips. PIZZA_CLIPS is the number of training clips: fewer clips get fewer updates, by the
+# square root, except the corrector, which always makes three passes.
+CLIPS = int(os.environ.get("PIZZA_CLIPS", 44963))
+SCALE = (CLIPS / 44963) ** 0.5
+SCHEDULE = {
+    "codec": (round(30000 * SCALE), 48, 2000, round(30000 * SCALE)),
+    "predictor": (round(7000 * SCALE), 64, 1000, round(20000 * SCALE)),
+    "corrector": (-(-CLIPS // 24) * 3, 24, 500, -(-CLIPS // 24) * 3),
+}
 
 
 def train(args):
