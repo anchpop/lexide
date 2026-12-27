@@ -125,11 +125,12 @@ impl Weights {
     }
 }
 
-/// English Pizza weights, tokenizers and performance model.
+/// One language's Pizza weights, tokenizers and performance model.
 pub struct PizzaVoice {
     pub sample_rate: u32,
     pub speakers: Vec<String>,
-    pub espeak: crate::Espeak,
+    /// How to read espeak-ng's phones, for languages whose text it handles.
+    pub espeak: Option<crate::Espeak>,
     frontend: tokenize::Frontend,
     heads: Option<heteronyms::Heads>,
     weights: Weights,
@@ -148,8 +149,7 @@ impl PizzaVoice {
         let mut weights = Weights::load(bundle)?;
         let heads = weights.manifest["heteronyms"].take();
         let m = &weights.manifest;
-        if m["frontend"]["language"] != "eng"
-            || m["sampleRate"] != 24000
+        if m["sampleRate"] != 24000
             || m["hop"] != 256
             || m["maxTokens"] != 512
             || m["maxFrames"] != 3000
@@ -184,8 +184,9 @@ impl PizzaVoice {
             m,
             weights.shape("bert.embeddings.position_embeddings.weight")[0],
         )?;
-        let spec = serde_json::from_value(m["espeak"].clone()).map_err(|e| e.to_string())?;
-        let espeak = crate::Espeak::new(spec, frontend.phones());
+        let espeak = serde_json::from_value::<Option<_>>(m["espeak"].clone())
+            .map_err(|e| e.to_string())?
+            .map(|spec| crate::Espeak::new(spec, frontend.phones()));
         Ok(Self {
             sample_rate: 24000,
             speakers,
@@ -195,7 +196,7 @@ impl PizzaVoice {
             } else {
                 Some(heteronyms::Heads::load(
                     heads,
-                    "eng",
+                    m["frontend"]["language"].as_str().unwrap_or_default(),
                     &frontend,
                     weights.bert_width(),
                 )?)

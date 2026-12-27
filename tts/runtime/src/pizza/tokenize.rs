@@ -42,7 +42,7 @@ impl Frontend {
         };
         Ok(Self {
             tokenizer: Tokenizer::new(spec, &columns, hints)?,
-            pieces: WordPiece::new(ids)?,
+            pieces: WordPiece::new(ids, manifest["ownBert"] == true)?,
             context,
         })
     }
@@ -78,10 +78,7 @@ impl Frontend {
             }
             piece_owners.resize(piece_ids.len(), owner);
             if piece_ids.len() >= self.context {
-                return Err(format!(
-                    "sentence exceeds BERT's {}-token context",
-                    self.context
-                ));
+                return Err("utterance exceeds the voice text limit".into());
             }
         }
         piece_ids.push(self.pieces.sep);
@@ -96,6 +93,8 @@ impl Frontend {
 }
 
 struct WordPiece {
+    /// Ours (pizza.bert) keeps accents and reads curly apostrophes as straight; Google's drops accents.
+    own: bool,
     ids: HashMap<String, usize>,
     cls: usize,
     sep: usize,
@@ -108,7 +107,7 @@ fn ideograph(c: char) -> bool {
 }
 
 impl WordPiece {
-    fn new(ids: HashMap<String, usize>) -> Result<Self, String> {
+    fn new(ids: HashMap<String, usize>, own: bool) -> Result<Self, String> {
         let get = |s: &str| {
             ids.get(s)
                 .copied()
@@ -118,6 +117,7 @@ impl WordPiece {
             cls: get("[CLS]")?,
             sep: get("[SEP]")?,
             unk: get("[UNK]")?,
+            own,
             ids,
         })
     }
@@ -126,11 +126,14 @@ impl WordPiece {
     fn encode(&self, text: &str, ids: &mut Vec<usize>) {
         let before = ids.len();
         let mut run = String::new();
-        for c in text
-            .nfd()
-            .filter(|&c| get_general_category(c) != GeneralCategory::NonspacingMark)
-            .flat_map(char::to_lowercase)
-        {
+        let text = if self.own {
+            text.replace('’', "'")
+        } else {
+            text.nfd()
+                .filter(|&c| get_general_category(c) != GeneralCategory::NonspacingMark)
+                .collect()
+        };
+        for c in text.chars().flat_map(char::to_lowercase) {
             let category = get_general_category(c).abbreviation();
             if !c.is_whitespace() && (c == '\u{fffd}' || category.starts_with('C')) {
                 continue;
@@ -253,6 +256,16 @@ mod tests {
         assert_eq!(input.seq[1], [5, 0, 1, 0, 0, 1, 3, 0]);
         assert_eq!(input.piece_ids, [1, 3, 4, 5, 6, 7, 8, 2]);
         assert_eq!(input.piece_owners, [-1, 0, 0, 0, 0, -1, 1, -1]);
+    }
+    #[test]
+    fn merged_phones_split_into_known_ones() {
+        let mut manifest = spec();
+        manifest["frontend"]["symbolTable"] = json!(["<pad>", "<bos>", "<eos>", "<sp>", "e", "ʊ"]);
+        manifest["frontend"]["phones"] = json!(["e", "ʊ"]);
+        let f = Frontend::new(&manifest, 512).unwrap();
+        let read = |phones| Ok::<_, String>(f.prepare(&[gram(&["a"], phones)])?.seq);
+        assert_eq!(read("ˈeʊ").unwrap(), read("ˈe ˈʊ").unwrap());
+        assert!(read("eə").is_err());
     }
     #[test]
     fn unknown_words_and_failed_suffixes_do_not_shift_alignment() {

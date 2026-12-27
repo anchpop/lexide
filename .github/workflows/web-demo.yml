@@ -49,13 +49,13 @@ jobs:
       - run: tagging/web-demo/build.sh
       # Keep the previous package intact for cached pages. Voice bundles and the
       # espeak-ng build are published separately on gh-pages. Check the new
-      # English bundle before publishing a page that depends on it.
+      # bundles before publishing a page that depends on them.
       - run: |
-          pnpm install --frozen-lockfile && LEXIDE_LEGACY_VOICES=../lexide-speech/voices/ pnpm build
-          mkdir -p ../../tagging/web-demo/www/pizza/{v35-int8,espeak-ng/source}
+          pnpm install --frozen-lockfile && pnpm build
+          mkdir -p ../../tagging/web-demo/www/pizza/{v36,espeak-ng/source}
           cp ../web-espeak/index.mjs ../../tagging/web-demo/www/pizza/espeak-ng/
           cp ../web-espeak/{index.mjs,README.md} ../../tagging/web-demo/www/pizza/espeak-ng/source/
-          cp dist/*.js dist/*.mjs dist/*.wasm dist/frontend-notices.txt ../../tagging/web-demo/www/pizza/v35-int8/
+          cp dist/*.js dist/*.mjs dist/*.wasm dist/frontend-notices.txt ../../tagging/web-demo/www/pizza/v36/
         working-directory: tts/web
       # Copy over the published tree rather than replacing it: cached older
       # HTML still needs its own hashed assets.
@@ -63,8 +63,10 @@ jobs:
         run: |
           git fetch --depth 1 origin gh-pages
           git worktree add pages FETCH_HEAD
-          hash=$(node --input-type=module -e "import {english} from './tts/web/dist/catalog.js'; console.log(english)")
-          echo "$hash  pages/pizza/v35-int8/voices/$hash.safetensors" | sha256sum --check
+          node --input-type=module -e "
+            import {voices} from './tts/web/dist/catalog.js'
+            for (const hash of voices.values()) console.log(hash + '  pages/pizza/v36/voices/' + hash + '.safetensors')
+          " | sha256sum --check
           cp -r tagging/web-demo/www/. pages/
           rm pages/pkg/.gitignore
           cd pages

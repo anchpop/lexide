@@ -21,46 +21,24 @@ export interface LoadOptions {
   signal?: AbortSignal
   onProgress?: (event: Progress) => void
 }
-export interface PizzaOptions {
+export interface SpeakOptions {
   speaker?: string
-  /** Set one to reproduce a clip; unset, the English voice draws a new one each call. */
+  /** Set one to reproduce a clip; unset, each call draws a new delivery. */
   seed?: number
-}
-/** Older voices also support sampled delivery and explicit prosody controls. */
-export interface SpeakOptions extends PizzaOptions {
-  /** Seed of the delivery; unset draws a new one each call. */
-  take?: number
-  /** Spread of the delivery around the typical reading (1; 0 is the typical reading). */
-  variety?: number
-  /** 0.25 to 4 (1). */
-  speed?: number
-  /** Pitch offset in the model's log-frequency units (0). */
-  pitchShift?: number
-  /** 0 to 3 (1). */
-  pitchRange?: number
-  /** Random pitch wander (0, off). */
-  pitchJitter?: number
-  /** Extra pause in seconds after commas (0.15) and sentence stops (0.3). */
-  commaPause?: number
-  stopPause?: number
-  voicedVowels?: boolean
-  /** Pull a rising (question) ending back toward the typical reading's (true). */
-  fixEnding?: boolean
 }
 export interface Audio {
   samples: Float32Array
   sampleRate: number
 }
-export interface Voice<Input = readonly Gram[], Options = SpeakOptions> {
+export interface Voice<Input = readonly Gram[]> {
   speakers: readonly string[]
-  speak(input: Input, options?: Options): Promise<Audio>
+  speak(input: Input, options?: SpeakOptions): Promise<Audio>
   release(): void
 }
 
-type OptionsFor<L> = L extends 'eng' ? PizzaOptions : SpeakOptions
-export function loadVoice<L extends string>(language: L, source: Espeak | 'text', options?: LoadOptions): Promise<Voice<string, OptionsFor<L>>>
-export function loadVoice<L extends string>(language: L, source: 'yap', options?: LoadOptions): Promise<Voice<readonly Gram[], OptionsFor<L>>>
-export function loadVoice<L extends string>(language: L, options?: LoadOptions): Promise<Voice<readonly Gram[], OptionsFor<L>>>
+export function loadVoice(language: string, source: Espeak | 'text', options?: LoadOptions): Promise<Voice<string>>
+export function loadVoice(language: string, source: 'yap', options?: LoadOptions): Promise<Voice>
+export function loadVoice(language: string, options?: LoadOptions): Promise<Voice>
 export async function loadVoice(language: string, source: 'yap' | 'text' | Espeak | LoadOptions = 'yap',
                                 options: LoadOptions = {}): Promise<Voice | Voice<string>> {
   let espeak: Espeak | undefined
@@ -109,7 +87,7 @@ export async function loadVoice(language: string, source: 'yap' | 'text' | Espea
     return result
   }
   try {
-    const info = await request<{speakers: string[], espeak?: string}>({language: language + (espeak ? '/espeak' : source === 'text' ? '/text' : '/yap')})
+    const info = await request<{speakers: string[], espeak?: string}>({language, text: source === 'text'})
     const release = () => close(new Error('Voice released'))
     const speak = (grams: readonly Gram[], options?: SpeakOptions) => request<Audio>({grams, options})
     if (source === 'text') {

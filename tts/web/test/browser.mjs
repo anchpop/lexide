@@ -1,21 +1,15 @@
-// CHROMIUM_PATH=/path/to/chromium pnpm test:browser /path/to/pizza-v35.safetensors [built-in-voice.voca ...]
+// CHROMIUM_PATH=/path/to/chromium pnpm test:browser /path/to/voices (holding <sha256>.safetensors)
 // Set ESPEAK_DIST to also exercise text through a local build of ../../web-espeak.
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
-import {basename, join, relative} from 'node:path'
-import {fileURLToPath} from 'node:url'
+import {basename, join} from 'node:path'
 import {chromium} from 'playwright-core'
 
-const [pizzaPath, ...builtinPaths] = process.argv.slice(2)
-if (!pizzaPath) throw new Error('Supply the English Pizza v35 SafeTensors bundle')
+const voicesDir = process.argv[2]
+if (!voicesDir) throw new Error('Supply the directory of voice bundles')
 const dist = new URL('../dist/', import.meta.url)
-const {english} = await import(new URL('catalog.js', dist))
-const {legacyVoiceBase} = await import(new URL('assets.mjs', dist))
-const location = relative(fileURLToPath(dist), fileURLToPath(legacyVoiceBase)).replaceAll('\\', '/')
-const legacy = new URL(location + '/', 'http://localhost/pkg/').pathname
-const files = new Map(builtinPaths.map(p => [legacy + basename(p), p]))
-files.set(`/pkg/voices/${english}.safetensors`, pizzaPath)
+const {voices} = await import(new URL('catalog.js', dist))
 const requests = []
 const server = createServer(async (req, res) => {
   requests.push(req.url)
@@ -29,7 +23,7 @@ const server = createServer(async (req, res) => {
     return res.end('<!doctype html><title>Voice test</title>')
   }
   let data
-  if (files.has(req.url)) data = await readFile(files.get(req.url))
+  if (/^\/pkg\/voices\/\w+\.safetensors$/.test(req.url)) data = await readFile(join(voicesDir, basename(req.url)))
   else if (/^\/pkg\/[\w.-]+$/.test(req.url)) data = await readFile(new URL(basename(req.url), dist)).catch(() => undefined)
   else if (process.env.ESPEAK_DIST && /^\/espeak\/[\w.-]+$/.test(req.url)) {
     data = await readFile(join(process.env.ESPEAK_DIST, basename(req.url))).catch(() => undefined)
@@ -109,7 +103,7 @@ try {
   const start = requests.length
   const cached = await load()
   assert.equal(cached.events.filter(e => e.phase === 'opfs').length, 2)
-  assert.ok(!requests.slice(start).some(url => /\.(wasm|voca|safetensors)$/.test(url)))
+  assert.ok(!requests.slice(start).some(url => /\.(wasm|safetensors)$/.test(url)))
   console.log('cached', JSON.stringify(cached))
   assert.equal(await page.evaluate(async () => {
     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('lexide-speech')
@@ -124,24 +118,24 @@ try {
   await page.evaluate(() => voice.release())
   assert.ok(!requests.some(path => path.startsWith('/pkg/frontend-')))
   assert.equal(requests.filter(path => path.endsWith('.safetensors')).length, 1)
-  const selectedVoices = requests.filter(path => path.endsWith('.voca'))
-  for (const path of builtinPaths) {
-    const voicePath = legacy + basename(path)
-    assert.ok(!selectedVoices.includes(voicePath), 'English loaded ' + voicePath)
-    const bundle = await readFile(path)
-    const {textFrontend} = JSON.parse(bundle.subarray(4, 4 + bundle.readUInt32LE()).toString())
-    assert.ok(textFrontend)
+  for (const {language, voice, text} of JSON.parse(await readFile(new URL('../../../tagging/web-demo/www/pizza/languages.json', import.meta.url)))) {
+    if (voice && !process.env.ESPEAK_DIST) continue
     const start = requests.length
-    const audible = await page.evaluate(async lang => {
+    const seconds = await page.evaluate(async ({language, voice, text}) => {
       const {loadVoice} = await import('/pkg/index.js')
-      const voice = await loadVoice(lang, 'text')
-      try { return (await voice.speak('A2', {take: 0})).samples.some(x => Math.abs(x) > 0.001) }
-      finally { voice.release() }
-    }, textFrontend)
-    assert.ok(audible)
-    const assets = requests.slice(start).filter(path => path.includes('/frontend-') || path.endsWith('.voca'))
-    assert.deepEqual(assets.sort(), [voicePath, '/pkg/frontend-' + textFrontend + '.js', '/pkg/frontend-' + textFrontend + '_bg.wasm'].sort())
-    console.log(textFrontend, 'loaded only its voice and front end')
+      const source = voice ? await (await import('/espeak/index.mjs')).loadEspeak(voice, {selectedDictionaryOnly: true}) : 'text'
+      const speech = await loadVoice(language, source)
+      try {
+        const {samples, sampleRate} = await speech.speak(text)
+        return samples.some(x => Math.abs(x) > 0.01) && samples.length / sampleRate
+      } finally { speech.release() }
+    }, {language, voice, text})
+    assert.ok(seconds > 0.5)
+    const assets = requests.slice(start).filter(path => /\/frontend-|safetensors$/.test(path))
+    const expected = language === 'eng' ? [] : ['/pkg/voices/' + voices.get(language) + '.safetensors']
+    if (!voice) expected.push('/pkg/frontend-' + language + '.js', '/pkg/frontend-' + language + '_bg.wasm')
+    assert.deepEqual(assets.sort(), expected.sort())
+    console.log(language, seconds.toFixed(2), 's, loaded only its own voice and front end')
   }
 } finally {
   await browser.close()

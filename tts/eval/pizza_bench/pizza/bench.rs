@@ -21,13 +21,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let text = std::fs::read_to_string(args.next().unwrap())?;
     let prompts: Vec<_> = text.lines().collect();
     assert_eq!(prompts.len(), 5);
+    let espeak = voice.espeak.as_ref().ok_or("not an espeak voice")?;
     let synth = |text: &str| -> Result<_, Box<dyn std::error::Error>> {
         let mut ipa = vec![];
-        for chunk in voice.espeak.chunks(text) {
+        for chunk in espeak.chunks(text) {
             let r = Command::new("espeak-ng")
                 .args([
                     "-v",
-                    &voice.espeak.spec.voice,
+                    &espeak.spec.voice,
                     "-q",
                     "--ipa",
                     "--sep=_",

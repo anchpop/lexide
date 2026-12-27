@@ -238,18 +238,6 @@ pub fn grams(language: &str, text: &str) -> Result<Vec<Gram>, String> {
     Ok(out)
 }
 
-/// Speak raw text through the front end specified in the voice bundle.
-pub fn speak_text(
-    voice: &lexide_tts::Voice,
-    text: &str,
-    options: &lexide_tts::Options,
-) -> Result<lexide_tts::Audio, String> {
-    let lang = voice
-        .text_frontend()
-        .ok_or("this voice requires a different front end")?;
-    voice.speak(&grams(lang, text)?, options)
-}
-
 #[cfg(feature = "web")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn phonemize(language: &str, text: &str) -> Result<String, String> {

@@ -1,7 +1,7 @@
-import init, {Voice as Engine, PizzaVoice} from './runtime.js'
-import {wasmHash, legacyVoiceBase} from './assets.mjs'
+import init, {Voice} from './runtime.js'
+import {wasmHash} from './assets.mjs'
 import {readAsset} from './cache.js'
-import {english, englishURL, voices} from './catalog.js'
+import {voices} from './catalog.js'
 import type {Progress, Gram, SpeakOptions} from './index.js'
 
 const progress = (progress: Progress) => self.postMessage({progress})
@@ -11,23 +11,19 @@ async function loadFrontend(language: string) {
   await module.default()
   phonemize = text => module.phonemize(language, text)
 }
-async function load(language: string) {
+async function load(language: string, text: boolean) {
   const hash = voices.get(language)
   if (!hash) throw new Error('No voice for ' + language)
-  const pizza = hash === english
   const root = await navigator.storage?.getDirectory?.().catch(() => undefined)
   const dir = await root?.getDirectoryHandle('lexide-speech', {create: true})
-  const frontend = language.endsWith('/text') ? language.split('/')[0] : undefined
   const [bundle, wasm] = await Promise.all([
-    readAsset(dir, 'voice', hash, pizza ? englishURL : new URL(hash + '.voca', legacyVoiceBase), progress),
+    readAsset(dir, 'voice', hash, new URL(`./voices/${hash}.safetensors`, import.meta.url), progress),
     readAsset(dir, 'wasm', wasmHash, new URL('./runtime_bg.wasm', import.meta.url), progress),
-    frontend && loadFrontend(frontend),
+    text && loadFrontend(language),
   ])
   await init({module_or_path: wasm})
   progress({phase: 'sessions'})
-  const Voice = pizza ? PizzaVoice : Engine
   const engine = new Voice(new Uint8Array(bundle))
-  if (engine.textFrontend !== frontend) throw new Error('Voice front end does not match the catalog')
   progress({phase: 'warmup'})
   engine.warmup()
   if (dir) {
@@ -44,25 +40,21 @@ async function load(language: string) {
   return engine
 }
 
-// Each call sounds new unless the caller fixes Pizza's seed, or the older models' take.
-const random = () => crypto.getRandomValues(new Uint32Array(1))[0]
-function settings({seed = engine instanceof PizzaVoice ? random() : 0, ...options}: SpeakOptions = {}) {
+// Each call sounds new unless the caller sets a seed.
+function settings({seed = crypto.getRandomValues(new Uint32Array(1))[0], ...options}: SpeakOptions = {}) {
   if (!Number.isSafeInteger(seed)) throw new RangeError('Invalid seed')
-  if (engine instanceof PizzaVoice) return JSON.stringify({...options, seed: seed >>> 0})
-  const {take = random(), ...rest} = options
-  if (!Number.isSafeInteger(take)) throw new RangeError('Invalid take')
-  return JSON.stringify({...rest, take: take >>> 0, seed: seed >>> 0})
+  return JSON.stringify({...options, seed: seed >>> 0})
 }
 
-type Request = {id: number} & ({language: string} | {split: string} | {grams: Gram[], options?: SpeakOptions} |
+type Request = {id: number} & ({language: string, text: boolean} | {split: string} | {grams: Gram[], options?: SpeakOptions} |
   {text: string, ipa?: string[], options?: SpeakOptions})
-let engine: Engine
+let engine: Voice
 let queue = Promise.resolve()
 self.onmessage = ({data}: MessageEvent<Request>) => {
   queue = queue.then(async () => {
     try {
       if ('language' in data) {
-        engine = await load(data.language)
+        engine = await load(data.language, data.text)
         self.postMessage({id: data.id, value: {speakers: engine.speakers, espeak: engine.espeak}})
       } else if ('split' in data) {
         self.postMessage({id: data.id, value: engine.chunks(data.split)})

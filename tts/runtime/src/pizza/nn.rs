@@ -1,7 +1,7 @@
 //! Batch-one, time-major float32 inference. Dense and convolution kernels share
 //! the runtime's packed GEMM. Constant projection weights are packed only once.
 use super::Weights;
-use crate::gemm::{B, gemm, pack_a, pack_b};
+use crate::gemm::{gemm, pack_a, pack_b};
 
 pub(super) fn add(x: &mut [f32], y: &[f32]) {
     assert_eq!(x.len(), y.len());
@@ -68,7 +68,7 @@ impl Weights {
             if t < m { x[t * d + j / kernel] } else { 0. }
         });
         let mut y = vec![0.; m * n];
-        gemm(m, n, k, &a, B::Packed(b), &mut y, n);
+        gemm(m, n, k, &a, b, &mut y, n);
         if let Some(b) = self.tensors.get(&format!("{name}.bias")) {
             for row in y.chunks_exact_mut(n) {
                 add(row, &b.data);
@@ -126,7 +126,7 @@ pub(super) fn attention(qkv: &[f32], d: usize, heads: usize) -> Vec<f32> {
             let m = (n - start).min(96);
             let q = pack_a(m, h, |a, b| qkv[(start + a) * 3 * d + offset + b]);
             let mut scores = vec![0.; m * n];
-            gemm(m, n, h, &q, B::Packed(&k), &mut scores, n);
+            gemm(m, n, h, &q, &k, &mut scores, n);
             for row in scores.chunks_exact_mut(n) {
                 let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
                 let mut sum = 0.;
@@ -139,15 +139,7 @@ pub(super) fn attention(qkv: &[f32], d: usize, heads: usize) -> Vec<f32> {
                 }
             }
             let p = pack_a(m, n, |a, b| scores[a * n + b]);
-            gemm(
-                m,
-                h,
-                n,
-                &p,
-                B::Packed(&v),
-                &mut out[start * d + offset..],
-                d,
-            );
+            gemm(m, h, n, &p, &v, &mut out[start * d + offset..], d);
         }
     }
     out

@@ -4,13 +4,10 @@ export class Voice {
   constructor(bundle: Uint8Array)
   readonly speakers: string[]
   readonly sampleRate: number
-  /** The espeak voice name, for voices that read espeak's IPA. */
+  /** The espeak voice name, for languages whose text espeak-ng reads. */
   readonly espeak: string | undefined
-  readonly textFrontend: string | undefined
   speak(grams: string, options: string): Float32Array
   chunks(text: string): string[]
   speakText(text: string, ipa: string[], options: string): Float32Array
   warmup(): void
 }
-// Same wasm-bindgen surface, separate loader for SafeTensors.
-export class PizzaVoice extends Voice {}

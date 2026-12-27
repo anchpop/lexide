@@ -1,4 +1,4 @@
-import {loadVoice} from './v35-int8/index.js'
+import {loadVoice} from './v36/index.js'
 import {loadEspeak} from './espeak-ng/index.mjs'
 
 const el = id => document.getElementById(id)
@@ -78,7 +78,7 @@ async function listen(button, makeBuffer) {
 async function synthesize(voice, text) {
   try { return await voice.speak(text, {speaker: 'achernar'}) }
   catch (error) {
-    if (!/exceeds the voice (token|frame) limit|exceeds BERT's 512-token context/.test(error.message)) throw error
+    if (!/exceeds the voice \w+ limit/.test(error.message)) throw error
   }
   const middle = text.length / 2
   let cuts = [...text.matchAll(/(?<=[.!?。！？।])\s*(?=\S)/gu)].map(match => match.index)
@@ -87,7 +87,7 @@ async function synthesize(voice, text) {
     const words = new Intl.Segmenter(field.lang, {granularity: 'word'}).segment(text)
     cuts = [...words].map(word => word.index).filter(index => index > 0)
   }
-  if (!cuts.length) throw new Error('This word exceeds the voice token limit.')
+  if (!cuts.length) throw new Error('This word is too long to speak.')
   const cut = cuts.reduce((a, b) => Math.abs(a - middle) <= Math.abs(b - middle) ? a : b)
   const a = await synthesize(voice, text.slice(0, cut))
   const b = await synthesize(voice, text.slice(cut).trimStart())
@@ -161,9 +161,7 @@ async function chart() {
 
 async function languages() {
   const choices = await (await read('./languages.json')).json()
-  for (const {name, language: code, available} of choices) {
-    if (available && code === 'eng') language.add(new Option(name, code))
-  }
+  for (const {name, language: code} of choices) language.add(new Option(name, code))
   language.onchange = () => {
     ++generation
     finish()
@@ -176,7 +174,7 @@ async function languages() {
     el('error').textContent = ''
     const choice = current
     prepare(choice).then(async voice => {
-      if (code === 'eng') choice.sample = await synthesize(voice, text)
+      choice.sample = await synthesize(voice, text)
     }).catch(error => { if (choice === current) report(error) })
   }
   language.onchange()

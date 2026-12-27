@@ -223,6 +223,18 @@ impl Tokenizer {
         (leading, spoken)
     }
 
+    /// The phone, or the known phones a newer g2p merged into it (Portuguese `eʊ`, once `e ʊ`), longest first.
+    fn known<'a>(&self, phone: &'a str) -> Option<Vec<&'a str>> {
+        let (mut parts, mut rest) = (vec![], phone);
+        while !rest.is_empty() {
+            let ends = rest.char_indices().map(|(i, c)| i + c.len_utf8());
+            let end = ends.rev().find(|&end| self.phones.contains(&rest[..end]))?;
+            parts.push(&rest[..end]);
+            rest = &rest[end..];
+        }
+        (!parts.is_empty()).then_some(parts)
+    }
+
     fn add(&self, t: &mut Tokens, symbol: &str, f: Features) -> Result<(), String> {
         t.ids.push(
             *self
@@ -342,24 +354,26 @@ impl Tokenizer {
                     let core = token.strip_suffix(self.spec.nucleus.as_str());
                     let token = core.unwrap_or(token);
                     let phone = token.trim_end_matches(|c: char| c.is_ascii_digit());
-                    if !self.phones.contains(phone) {
-                        return Err(format!("phone outside the voice inventory: {phone}"));
-                    }
+                    let parts = self
+                        .known(phone)
+                        .ok_or_else(|| format!("phone outside the voice inventory: {phone}"))?;
                     t.first_phone.get_or_insert(t.ids.len());
                     let tone = token[phone.len()..].parse().unwrap_or(0);
                     let accent = start | if core.is_some() { 2 } else { 0 };
-                    self.add(
-                        &mut t,
-                        phone,
-                        Features {
-                            stress,
-                            tone,
-                            accent,
-                            pos,
-                            rarity,
-                            ..Default::default()
-                        },
-                    )?;
+                    for part in parts {
+                        self.add(
+                            &mut t,
+                            part,
+                            Features {
+                                stress,
+                                tone,
+                                accent,
+                                pos,
+                                rarity,
+                                ..Default::default()
+                            },
+                        )?;
+                    }
                     start = 0;
                 }
                 if let Some(a) = alignment.as_deref_mut() {

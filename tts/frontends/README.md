@@ -1,9 +1,8 @@
 # Pizza text front ends
 
 The native crate reads Hindi, Mandarin, Japanese, Korean and Thai. For text
-synthesis, load the voice bundle with `lexide_tts::Voice::load` and pass it to
-`pizza_frontend::speak_text(&voice, text, &options)`. `grams(language, text)`
-exposes the same analysis for inspection and distillation.
+synthesis, pass the result of `grams(language, text)` to
+`lexide_tts::pizza::PizzaVoice::speak`.
 
 ```sh
 cargo run --release --locked --example pairs -- hin < teacher.jsonl > student.jsonl

@@ -157,7 +157,11 @@ impl PizzaVoice {
         ipa: &[String],
         options: &super::PizzaOptions,
     ) -> Result<crate::Audio, String> {
-        let mut grams = self.espeak.grams(text, ipa)?;
+        let mut grams = self
+            .espeak
+            .as_ref()
+            .ok_or("this voice does not read espeak's phones")?
+            .grams(text, ipa)?;
         let (input, features) = self.prepare_site(&mut grams, true)?;
         self.synthesize(input, &features, options)
     }

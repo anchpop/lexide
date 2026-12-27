@@ -21,7 +21,7 @@ from pizza.text import LEXICAL, frontend_spec, tokenize
 from pizza.v33_data import digest
 from pizza.v33_renderer import load_renderer
 from pizza.v33_student import GAIN
-from plain.stock_espeak import parser_spec
+from plain.stock_espeak import LANGUAGES, parser_spec
 
 
 def fixture(row, codec, student, corrector, renderer):
@@ -87,7 +87,8 @@ def bert_weights():
     if (root / 'factors.pt').exists():
         table = 'bert.embeddings.word_embeddings.weight'
         factors = torch.load(root / 'factors.pt', weights_only=True)
-        torch.testing.assert_close(factors['A'] @ factors['B'], weights[table], atol=1e-4, rtol=1e-4)
+        # pizza.bert multiplied them in TF32.
+        torch.testing.assert_close(factors['A'] @ factors['B'], weights[table], atol=5e-4, rtol=1e-4)
         weights.update({table: factors['A'].contiguous(), 'bert.embeddings.expand.weight': factors['B'].T.contiguous()})
     return weights
 
@@ -119,11 +120,17 @@ def main():
     renderer = load_renderer(args.renderer, args.codec)
     parents['renderer.pt'] = digest(args.renderer)
     c = codec.config
-    if tuple(c.speakers) != renderer.config.speakers or frontend_spec()['language'] != 'eng':
-        raise ValueError('Incompatible speakers or frontend')
+    if tuple(c.speakers) != renderer.config.speakers:
+        raise ValueError('Incompatible speakers')
+    language = frontend_spec()['language']
+    config = tiny.root() / 'tokenizer_config.json'
     manifest = dict(sharedEncoder=True, hints=True, parents=parents, tinySha256=identity,
                     bertLayers=list(tiny.LAYERS), prosodyGain=GAIN,
-                    speakers=c.speakers, frontend=frontend_spec(), espeak=parser_spec('eng'), lexical=list(LEXICAL),
+                    speakers=c.speakers, frontend=frontend_spec(),
+                    espeak=parser_spec(language) if language in LANGUAGES else None,
+                    # pizza.bert's vocabularies keep accents; Google's uncased one drops them.
+                    ownBert=config.exists() and json.loads(config.read_text()).get('strip_accents') is False,
+                    lexical=list(LEXICAL),
                     bertVocab=(tiny.root() / 'vocab.txt').read_text(encoding='utf-8').splitlines(),
                     maxTokens=c.max_tokens, maxFrames=c.max_frames, sampleRate=c.sample_rate, hop=c.hop)
     keep = ('encoder.', 'style.', 'codec.bert.', 'codec.dec.', 'codec.expand.', 'codec.head.',
@@ -136,13 +143,16 @@ def main():
     weights.update(renderer_weights(renderer))
     if args.heteronyms:
         heads = json.loads(args.heteronyms.read_bytes())
-        if heads['language'] != 'eng' or not isinstance(heads['heads'], dict):
-            raise ValueError('Expected English pronunciation heads')
+        if heads['language'] != language or not isinstance(heads['heads'], dict):
+            raise ValueError('Expected pronunciation heads for this language')
         manifest.update(heteronyms=heads, headsSha256=digest(args.heteronyms))
     if args.public_encoder:
         public_encoder(args.public_encoder, weights, manifest)
     write(args.out, weights, manifest, args.int8)
     if args.parity:
+        if 'bert.embeddings.expand.weight' in weights:  # compare with the word table that ships, not its TF32 product
+            table = weights['bert.embeddings.word_embeddings.weight'] @ weights['bert.embeddings.expand.weight'].T
+            tiny.get(identity, 'cpu').model.embeddings.word_embeddings.weight.copy_(table)
         rows = [json.loads(line) for line in args.parity.open(encoding='utf-8')]
         cases = [fixture(row, codec, student, corrector, renderer) for row in rows]
         args.out.with_suffix('.parity.json').write_text(json.dumps(cases, ensure_ascii=False, allow_nan=False), encoding='utf-8')

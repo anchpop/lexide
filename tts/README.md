@@ -47,4 +47,4 @@ python -m pizza.train_renderer --base runs/text/inference.pt --labels features/e
 python -m pizza.speak --checkpoint runs/renderer/inference.pt --script data/decoder_v12_validation.jsonl --output out
 ```
 
-The Rust runtime and the web package also support the published `.voca` bundles, which were exported from the previous StyleTTS-based model. After building the web package, `node eval/bench.mjs BUNDLE REQUESTS` times synthesis on requests containing grams and options. The language-specific frontend code and licensing notices are in [frontends](frontends/README.md), the espeak adapter is in [web-espeak](web-espeak/README.md), and the browser API and parity commands are in [web](web/README.md).
+The [Rust runtime](runtime) speaks the exported bundles natively and as WebAssembly. After building the web package, `node eval/bench.mjs BUNDLE REQUESTS` times synthesis on requests containing grams and options. The language-specific frontend code and licensing notices are in [frontends](frontends/README.md), the espeak adapter is in [web-espeak](web-espeak/README.md), and the browser API and parity commands are in [web](web/README.md).

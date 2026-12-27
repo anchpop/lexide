@@ -10,12 +10,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let text = args.next().ok_or("expected text")?;
     let seed = args.next().map_or(Ok(0), |s| s.parse())?;
     let voice = PizzaVoice::load(&std::fs::read(file)?)?;
+    let espeak = voice.espeak.as_ref().ok_or("not an espeak voice")?;
     let mut ipa = Vec::new();
-    for chunk in voice.espeak.chunks(&text) {
+    for chunk in espeak.chunks(&text) {
         let output = Command::new("espeak-ng")
             .args([
                 "-v",
-                &voice.espeak.spec.voice,
+                &espeak.spec.voice,
                 "-q",
                 "--ipa",
                 "--sep=_",
