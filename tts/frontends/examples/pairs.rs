@@ -17,11 +17,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
         };
-        let mut grams = serde_json::to_value(grams)?;
-        // Python buckets corpus counts as integers. Runtime grams also accept fractional counts.
-        for gram in grams.as_array_mut().unwrap() {
-            gram["count"] = 0.into();
-        }
         serde_json::to_writer(&mut out, &serde_json::json!({"text": text, "grams": grams}))?;
         writeln!(out)?;
     }

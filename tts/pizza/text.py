@@ -155,7 +155,7 @@ def sentence_type(text):
 def rarity_bucket(count):
     """A gram's corpus count -> 1 + floor(log2(count + 1)), capped. Count 0 is a gram
     yap has no frequency for (in English almost always a proper noun)."""
-    return 1 + min((count + 1).bit_length() - 1, RARITY_BUCKETS - 1)
+    return 1 + min(int(count + 1).bit_length() - 1, RARITY_BUCKETS - 1)
 
 
 def bare_phones(grams):
