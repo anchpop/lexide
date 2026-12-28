@@ -42,9 +42,14 @@ Supply your own `runEspeak` implementation (`../web-espeak` is one). The callbac
 
 ### Hosting
 
-Serve the files from `dist/` and the models from `voices/<sha256>.safetensors` beside them. `src/catalog.ts` pins the hashes. The [published voices directory](https://github.com/anchpop/lexide/tree/gh-pages/pizza/v36/voices) includes the notice and Apache 2.0 license for the BERT inside the English voice; distribute both with it.
+Serve the files from `dist/`. The voices come from `https://voices.yap.town/<sha256>.safetensors` (the public R2 bucket `pizza-voices`), whatever serves the package; `src/catalog.ts` pins the hashes. Upload a new voice **before** pushing the catalog that names it:
 
-On GitHub Pages, publish the models and notices on `gh-pages` under `pizza/v36/voices/` **before** pushing the matching source to `main`. The web-demo workflow verifies the hashes and publishes the package under `pizza/v36/`. It preserves the older packages for cached pages.
+```sh
+wrangler r2 object put "pizza-voices/$(sha256sum < voice.safetensors | cut -d' ' -f1).safetensors" --remote \
+  --file voice.safetensors --content-type application/octet-stream --cache-control 'public, max-age=31536000, immutable'
+```
+
+A [notice and the Apache 2.0 license](https://github.com/anchpop/lexide/tree/gh-pages/pizza/v36/voices) cover the BERT inside the English voice; distribute both with it. The web-demo workflow checks that the voices are up and publishes the package under `pizza/v37/`. It preserves the older packages for cached pages.
 
 ## Build and test
 

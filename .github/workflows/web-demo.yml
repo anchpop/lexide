@@ -47,26 +47,29 @@ jobs:
         with:
           node-version: lts/*
       - run: tagging/web-demo/build.sh
-      # Keep the previous package intact for cached pages. Voice bundles and the
-      # espeak-ng build are published separately on gh-pages. Check the new
-      # bundles before publishing a page that depends on them.
+      # Keep the previous package intact for cached pages. The espeak-ng build is
+      # published separately on gh-pages, and the voices on R2. Check that they
+      # are there before publishing a page that depends on them.
       - run: |
           pnpm install --frozen-lockfile && pnpm build
-          mkdir -p ../../tagging/web-demo/www/pizza/{v36,espeak-ng/source}
+          mkdir -p ../../tagging/web-demo/www/pizza/{v37,espeak-ng/source}
           cp ../web-espeak/index.mjs ../../tagging/web-demo/www/pizza/espeak-ng/
           cp ../web-espeak/{index.mjs,README.md} ../../tagging/web-demo/www/pizza/espeak-ng/source/
-          cp dist/*.js dist/*.mjs dist/*.wasm dist/frontend-notices.txt ../../tagging/web-demo/www/pizza/v36/
+          cp dist/*.js dist/*.mjs dist/*.wasm dist/frontend-notices.txt ../../tagging/web-demo/www/pizza/v37/
         working-directory: tts/web
       # Copy over the published tree rather than replacing it: cached older
       # HTML still needs its own hashed assets.
       - name: Publish to gh-pages
+        shell: bash # with pipefail
         run: |
           git fetch --depth 1 origin gh-pages
           git worktree add pages FETCH_HEAD
           node --input-type=module -e "
-            import {voices} from './tts/web/dist/catalog.js'
-            for (const hash of voices.values()) console.log(hash + '  pages/pizza/v36/voices/' + hash + '.safetensors')
-          " | sha256sum --check
+            import {voices, voiceUrl} from './tts/web/dist/catalog.js'
+            for (const hash of voices.values()) console.log(hash, voiceUrl(hash))
+          " | while read -r hash url; do
+            curl --fail --silent --show-error "$url" | sha256sum --check <(echo "$hash  -")
+          done
           cp -r tagging/web-demo/www/. pages/
           rm pages/pkg/.gitignore
           cd pages

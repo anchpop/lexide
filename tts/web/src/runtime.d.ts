@@ -8,6 +8,7 @@ export class Voice {
   readonly espeak: string | undefined
   speak(grams: string, options: string): Float32Array
   chunks(text: string): string[]
+  speakFrontEnd(grams: string, options: string): Float32Array
   speakText(text: string, ipa: string[], options: string): Float32Array
   warmup(): void
 }

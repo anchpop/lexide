@@ -9,7 +9,7 @@ import {chromium} from 'playwright-core'
 const voicesDir = process.argv[2]
 if (!voicesDir) throw new Error('Supply the directory of voice bundles')
 const dist = new URL('../dist/', import.meta.url)
-const {voices} = await import(new URL('catalog.js', dist))
+const {voices, voiceUrl} = await import(new URL('catalog.js', dist))
 const requests = []
 const server = createServer(async (req, res) => {
   requests.push(req.url)
@@ -23,8 +23,7 @@ const server = createServer(async (req, res) => {
     return res.end('<!doctype html><title>Voice test</title>')
   }
   let data
-  if (/^\/pkg\/voices\/\w+\.safetensors$/.test(req.url)) data = await readFile(join(voicesDir, basename(req.url)))
-  else if (/^\/pkg\/[\w.-]+$/.test(req.url)) data = await readFile(new URL(basename(req.url), dist)).catch(() => undefined)
+  if (/^\/pkg\/[\w.-]+$/.test(req.url)) data = await readFile(new URL(basename(req.url), dist)).catch(() => undefined)
   else if (process.env.ESPEAK_DIST && /^\/espeak\/[\w.-]+$/.test(req.url)) {
     data = await readFile(join(process.env.ESPEAK_DIST, basename(req.url))).catch(() => undefined)
   }
@@ -38,6 +37,11 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH, args: ['--disable-dev-shm-usage']})
 try {
   const page = await browser.newPage()
+  await page.context().route(voiceUrl('*'), async route => {
+    const name = basename(route.request().url())
+    requests.push(name)
+    await route.fulfill({body: await readFile(join(voicesDir, name)), headers: {'Access-Control-Allow-Origin': '*'}})
+  })
   const origin = 'http://127.0.0.1:' + server.address().port
   await page.goto(origin)
   const rows = JSON.parse(await readFile(new URL('utterances.json', import.meta.url)))
@@ -132,7 +136,7 @@ try {
     }, {language, voice, text})
     assert.ok(seconds > 0.5)
     const assets = requests.slice(start).filter(path => /\/frontend-|safetensors$/.test(path))
-    const expected = language === 'eng' ? [] : ['/pkg/voices/' + voices.get(language) + '.safetensors']
+    const expected = language === 'eng' ? [] : [voices.get(language) + '.safetensors']
     if (!voice) expected.push('/pkg/frontend-' + language + '.js', '/pkg/frontend-' + language + '_bg.wasm')
     assert.deepEqual(assets.sort(), expected.sort())
     console.log(language, seconds.toFixed(2), 's, loaded only its own voice and front end')

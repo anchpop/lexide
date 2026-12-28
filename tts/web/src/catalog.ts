@@ -1,16 +1,17 @@
-// One bundle per language reads both yap grams and text: voices/<sha256>.safetensors beside this file.
+// One bundle per language reads both yap grams and text.
+export const voiceUrl = (hash: string) => `https://voices.yap.town/${hash}.safetensors`
 export const voices = new Map([
-  ['eng', 'b6e9e5f1219c8a5a19febd11a9494746463d72afd38672f4bf41d4e869e5d6db'],
-  ['fra', '127ea22f6dddcab4b705789f3adcb5bafdb121c5ccb5369971339221c16adfc5'],
-  ['deu', '31c751c8b7ddb335120a3a91b9b61b515471c23ffa36f5e203be51843721a49f'],
-  ['ita', '090ca0028d598de3dbb91bba3357f4f6b1498d4c59b8e5a7827bac8ac11ce2a6'],
-  ['spa-es', '008d63cf74fdc1e2b7e5a27024a6a34291b2712ca37afe8ebdcf0198a2fb6c74'],
-  ['spa', '53c7aa77f61958dc88e9f164986ba2efb76cc42c33301c66f76efb1b2ae5b85b'],
-  ['por', 'f2cb85086f0f300fabadce5c920ad1389821662d0a59df5ac644e8510b605295'],
-  ['rus', '65cedae7b95494e745f731079523025a46fe3890ab6a89aedcc1ea6930a60b0b'],
-  ['hin', '0bd2d5e06a560fa777bb74ebbe722eb7c08046ff40b3234dcddb4739d96f48ce'],
-  ['zho-hans', 'efe0b4101caa85ccb4b0fab9a8993e8de8ff47fbc6b907c1b3d7175afd6097e9'],
-  ['jpn', 'cc8b61d3e7a20c3f1676328df8a29ceb6672d8bdc2e8ab26d2888b345fce75b9'],
-  ['kor', 'f3d88fec4db3c29fb1e29c38975e05bac2b94c0cd56e18be5d056883800bcfff'],
-  ['tha', 'e8ca1f829271c4ea3e0112d638afa7b1301b6365f601afef35be9c7ad6982b00'],
+  ['eng', '29235771efdd98b6bd4d974dc78c8c756d56cb4a3a4c9a49f940e42ab5d058bf'],
+  ['fra', 'bb0f4f497ef527fa4ad9839ce3ccb9c52b05ba25bde71faf0a4ed04249cf3a08'],
+  ['deu', '16b980cc3f83343fad5e9470587e387f8376e79166efb5adf7e3459287cf2ea7'],
+  ['ita', '10eb3463019b75eede42fbb9d16fb487a82406c2278ab25912f215495a7c71c7'],
+  ['spa-es', 'db462d171a812ed26cfb1623f78521d8f4d80a2ed8a34c65babab435e4a8edd0'],
+  ['spa', '360834e282af870d92da78c20231070ba86f6c5d0e6aea20de8434cea1b28a97'],
+  ['por', '00b8f899e256caacba620eb5aa4784acfa055ba2c32393d99deba5aefd78e7e9'],
+  ['rus', '644cc51893cc10b506c96d4a4d5c888103a8f5f414d6dc8af5d69792a6ce3355'],
+  ['hin', '28c067b76c274389dcd0c59e81825282916682e8c359ff5d03d9a47b0f7d2f0b'],
+  ['zho-hans', '197c524e2d2942174ae9ea9ee7c79c465b03d1c348f5f2bf9ca4443c84c71fb2'],
+  ['jpn', '148c8ba70d4d262c769c505a8e9784bc530539e6863bbf6d94d5efb3bb6826e4'],
+  ['kor', '8dbbe2883b0f2e80cf947b8c256a6ac53e252f4cc8a34cdc6a174bf2ebe55e05'],
+  ['tha', '661506d03b0dad5f79605f70c0adf135ddc9ec9af3bc2a2d162eb7ce541de5bc'],
 ])

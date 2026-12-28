@@ -1,7 +1,7 @@
 import init, {Voice} from './runtime.js'
 import {wasmHash} from './assets.mjs'
 import {readAsset} from './cache.js'
-import {voices} from './catalog.js'
+import {voiceUrl, voices} from './catalog.js'
 import type {Progress, Gram, SpeakOptions} from './index.js'
 
 const progress = (progress: Progress) => self.postMessage({progress})
@@ -17,7 +17,7 @@ async function load(language: string, text: boolean) {
   const root = await navigator.storage?.getDirectory?.().catch(() => undefined)
   const dir = await root?.getDirectoryHandle('lexide-speech', {create: true})
   const [bundle, wasm] = await Promise.all([
-    readAsset(dir, 'voice', hash, new URL(`./voices/${hash}.safetensors`, import.meta.url), progress),
+    readAsset(dir, 'voice', hash, new URL(voiceUrl(hash)), progress),
     readAsset(dir, 'wasm', wasmHash, new URL('./runtime_bg.wasm', import.meta.url), progress),
     text && loadFrontend(language),
   ])
@@ -60,7 +60,7 @@ self.onmessage = ({data}: MessageEvent<Request>) => {
         self.postMessage({id: data.id, value: engine.chunks(data.split)})
       } else {
         const samples = 'grams' in data ? engine.speak(JSON.stringify(data.grams), settings(data.options))
-          : phonemize ? engine.speak(phonemize(data.text), settings(data.options))
+          : phonemize ? engine.speakFrontEnd(phonemize(data.text), settings(data.options))
           : engine.speakText(data.text, data.ipa!, settings(data.options))
         self.postMessage({id: data.id, value: {samples, sampleRate: engine.sampleRate}}, {transfer: [samples.buffer]})
       }

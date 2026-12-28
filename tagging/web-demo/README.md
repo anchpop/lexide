@@ -146,9 +146,9 @@ Microphone access requires HTTPS or localhost and browser permission.
 
 `.github/workflows/web-demo.yml` publishes on every push to `main` that touches
 the demo or the shared decoder: it runs `build.sh` and copies `www/` over the
-`gh-pages` branch. Segmentation weights, Pizza's voice bundles
-(`pizza/lexide-speech/voices/`) and its espeak-ng build (`pizza/espeak-ng/`) aren't in
-git, so the copies already on `gh-pages` stay. Keep the branch's `.nojekyll` file. There is no SPA rewrite or
+`gh-pages` branch. Segmentation weights and Pizza's espeak-ng build
+(`pizza/espeak-ng/`) aren't in git, so the copies already on `gh-pages` stay.
+Pizza's voices are on R2 (`voices.yap.town`). Keep the branch's `.nojekyll` file. There is no SPA rewrite or
 server to configure.
 
 ### Browser asset versions
