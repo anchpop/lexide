@@ -1,0 +1,1 @@
+export const wasmHash = '660a2a1ee443884795252a1adec3786ced97ac04e191704e19a5b56d783e419f'
