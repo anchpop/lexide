@@ -144,7 +144,7 @@ async function chart() {
     button.textContent = 'Play'
     button.setAttribute('aria-label', name + ' audio sample')
     button.onclick = () => listen(button, async () => {
-      const response = await read('./clips/' + id + '.mp3?v=37')
+      const response = await read('./clips/' + id + '.mp3?v=37b')
       return context.decodeAudioData(await response.arrayBuffer())
     })
     const track = document.createElement('div')
