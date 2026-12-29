@@ -1,6 +1,6 @@
 """Phonemes for the public models from stock espeak-ng. Set LANGUAGE_CODE to the model language (default eng).
 
-espeak-ng (upstream, commit ee9fa7cc of 2026-11-19 or later: earlier releases print a linking ʲ) is run as
+espeak-ng (upstream, commit ee9fa7cc of 2026-11-19 or later: earlier releases print a linking ʲ; with web-espeak's phrases.patch) is run as
     espeak-ng -v en-us -q --ipa --sep=_ -- "<text>"
 for English on each stretch of text between punctuation marks; its words are space-separated, its phonemes `_`-separated, with
 ˈ/ˌ before a stressed vowel. ``tokens`` turns that into the model's phones: ɐ and ᵻ are ə, as in the training labels.
@@ -206,7 +206,16 @@ def grams(text):
     return out
 
 
+def check_word_breaks():
+    """Without web-espeak's phrases.patch, espeak says these phrases as one word, and their whole stretch loses its
+    spellings. The hyphenated ones are one word only when the executable is patched as well as the dictionaries."""
+    for phrase, words in {"eng": {"in the": 2, "no-one": 1}, "deu": {"es ist": 2, "es-ist": 1}}.get(LANGUAGE, {}).items():
+        if len(espeak(phrase)) != words:
+            sys.exit(f"{ESPEAK} doesn't say {phrase!r} as {words} word(s): build it and its data with web-espeak/phrases.patch (see web-espeak/README.md)")
+
+
 if __name__ == "__main__":
+    check_word_breaks()
     rows = [json.loads(x) for x in open(sys.argv[1], encoding="utf-8")]
     with ThreadPoolExecutor(int(os.environ.get("WORKERS", "16"))) as pool:
         done = list(pool.map(lambda r: {**r, "grams": grams(r["text"])}, rows))

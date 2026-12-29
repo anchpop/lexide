@@ -336,5 +336,7 @@
  "buffet": [{"gloss": "verb, to strike or knock about repeatedly", "readings": ["b ˈʌ f ɪ t"]}, {"gloss": "noun, a meal of several dishes from which guests serve themselves", "readings": ["b ˈʌ f eɪ"]}],
  "leads": [{"gloss": "guides, directs; clues, main roles, leashes or cables", "readings": ["l ˈiː d z"]}, {"gloss": "any other use", "readings": []}],
  "analyses": [{"gloss": "noun, plural of analysis", "readings": ["ə n ˈæ l ə s ˌiː z"]}, {"gloss": "verb: analyzes", "readings": ["ˈæ n ə l ˌaɪ z ə z"]}],
- "axes": [{"gloss": "noun, plural of ax: chopping tools; or verb: cuts, cancels", "readings": ["ˈæ k s ə z"]}, {"gloss": "noun, plural of axis: lines of reference", "readings": ["ˈæ k s ˌiː z"]}]
+ "axes": [{"gloss": "noun, plural of ax: chopping tools; or verb: cuts, cancels", "readings": ["ˈæ k s ə z"]}, {"gloss": "noun, plural of axis: lines of reference", "readings": ["ˈæ k s ˌiː z"]}],
+ "have": [{"gloss": "main verb: to own, hold, experience or eat, or 'have to' (you should have lunch, you should have a rest)", "readings": ["h ˌæ v", "h ˈæ v", "h æ v"]}, {"gloss": "auxiliary before a past participle, also when it is left out (you should have eaten)", "readings": []}],
+ "has": [{"gloss": "main verb: to own, hold, experience or eat, or 'has to' (she has a dog)", "readings": ["h ˌæ z", "h ˈæ z", "h æ z"]}, {"gloss": "auxiliary before a past participle, also when it is left out (she has eaten)", "readings": []}]
 }

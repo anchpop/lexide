@@ -110,6 +110,9 @@ def pairs(rows, command, bert, max_tokens):
             continue
         stats["accepted"] += 1
         stats["same_phones"] += teacher.ids == student.ids
+        # Words the front end could not match to a spelling: BERT reads each as [UNK].
+        stats["unspelled_teacher"] += None in teacher.words
+        stats["unspelled_student"] += None in student.words
         pending.append((teacher, student, alignment))
         if len(pending) == 64:
             flush()

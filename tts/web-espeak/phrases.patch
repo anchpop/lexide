@@ -1,0 +1,459 @@
+diff --git i/dictsource/de_list w/dictsource/de_list
+index f81026a..d66fd18 100644
+--- i/dictsource/de_list
++++ w/dictsource/de_list
+@@ -271,7 +271,7 @@ noch	$u
+ (nicht mehr)	n'ICt||,me:r
+ (nicht mehr)	n,ICt||m'e:r	$atend
+ (nicht nur)	n'ICt||n'u:r	$pause
+-(gar nicht)	g,A:rn'ICt
++(gar nicht)	g,A:r||n'ICt
+ 
+ // should these be in the Rules if they can be a prefix in a
+ // compound verb ?
+@@ -305,7 +305,7 @@ ihr	i:r	$u
+ euch		$u+	$only
+ man	man	$u	$only
+ sich	zIC	$u	$only
+-(es ist)	%Es%Ist
++(es ist)	%Es||%Ist
+ 
+ 
+ daß	das	$u+
+diff --git i/dictsource/en_list w/dictsource/en_list
+index 399154c..064e66c 100644
+--- i/dictsource/en_list
++++ w/dictsource/en_list
+@@ -5225,8 +5225,8 @@ zune		zu:n
+ 
+ 
+ (each of)        i:tS||@v          $pause
+-(far more)       f'A@_m,o@
+-(few more)       f'ju:m,o@
++(far more)       f'A@||_m,o@
++(few more)       f'ju:||m,o@
+ 
+ (here and there) h'i@3||a#nd||D'e@
+ (most of)        moUst||@v
+@@ -5240,9 +5240,9 @@ zune		zu:n
+ // COMMON WORDS
+ //*************************************************************************
+ 
+-(no one)         'noU'w02n
++(no one)         'noU||'w02n
+ (no longer)      n,oU||l'0Ng3
+-(no more)        n'oU,mo@
++(no more)        n'oU||,mo@
+ 
+ so               ,soU         $strend2
+ (so far)         s'oU||f,A@   $strend2
+@@ -5253,48 +5253,48 @@ so               ,soU         $strend2
+ //  these should be stressed at the end of a sentence
+ 
+ of               02v		$u $only
+-(of a)           @v@		$nounf
+-(of an)          @v@n		$nounf
+-(of which)       02vwItS		$2 $pause
+-?2 (of which)    02vw#ItS		$2 $pause
+-(of the)         %%02vD@2		$nounf
++(of a)           @v||@		$nounf
++(of an)          @v||@n		$nounf
++(of which)       02v||wItS		$2 $pause
++?2 (of which)    02v||w#ItS		$2 $pause
++(of the)         %%02v||D@2		$nounf
+ 
+ for              fO@		$u
+-(for a)          f3@		$nounf
+-(for an)         f3@n		$nounf
+-(for the)        f3D@2		$nounf
+-(for a while)    f3@||w'aIl
+-?2 (for a while)    f3@w#'aIl
+-(for one)        fO@w02n	$2 $atend
++(for a)          f3||@		$nounf
++(for an)         f3||@n		$nounf
++(for the)        f3||D@2		$nounf
++(for a while)    f3||@||w'aIl
++?2 (for a while)    f3||@||w#'aIl
++(for one)        fO@||w02n	$2 $atend
+ 
+ to               t@5		$verbf  $alt7 // @ change to U before vowel
+-(to be)          t@b%i		$pastf
++(to be)          t@||b%i		$pastf
+ (to be)          t@||'bi:	$atend
+ (to to)          %tU_t@5	$verbf
+-(to and fro)     tu:@ndfr'oU
++(to and fro)     tu:||@nd||fr'oU
+ to               tu:		$u $atend
+ to               tu:		$u $allcaps
+ 
+ 
+ at               at#		$nounf $only $u
+-(at a)           %at#@		$nounf
+-(at it)          at#I2t		$atend
+-(at once)        a#t_w02ns
+-(at will)        a#t_w'Il
++(at a)           %at#||@		$nounf
++(at it)          at#||I2t		$atend
++(at once)        a#t||_w02ns
++(at will)        a#t||_w'Il
+ (at & t)	'eIt2i:@nt'i:
+ 
+ with             wID		$u
+-(with the)       w%IDD@2	$nounf
++(with the)       w%ID||D@2	$nounf
+ 
+ in               %In		$strend $only $nounf
+-(in the)         %InD@2
++(in the)         %In||D@2
+ (in which)       	$u2 $pause
+-(in a row)       Ina#||r'oU
++(in a row)       In||a#||r'oU
+ 
+ on               ,O2n		$strend2
+-(on the)         %O2nD@2
++(on the)         %O2n||D@2
+ 
+-(out of)         ,aUt@v
++(out of)         ,aUt#||@v
+ into             ,IntU
+ onto             ,0ntU		$strend2
+ unto             ,VntU
+@@ -5304,7 +5304,7 @@ unto             ,VntU
+ upon             @p0n		$u2
+ from             fr0m		$u
+ ?3 from          frVm		$u
+-(from the)       %frVmD@2
++(from the)       %frVm||D@2
+ (from where)     %frVm||w'e@	$pause
+ ?2 (from where)  %frVm||w#'e@	$pause
+ (from which)     %frVm||w'ItS	$pause
+@@ -5354,8 +5354,8 @@ was              %w0z		$pastf $only
+ ?3 was           %wVz		$pastf $only
+ wasn't           w,0zn-t	$pastf $only
+ ?3 wasn't        wVzn-t		$pastf $only
+-(was a)          w%Vza#
+-(was the)        w%VzD@2
++(was a)          w%Vz||a#
++(was the)        w%Vz||D@2
+ wast             %w0st		$only $pastf $only
+ were             %w3:		$pastf $only
+ isn't            ,Iz@nt		$pastf $strend2
+@@ -5364,88 +5364,88 @@ weren't          ,w3:nt		$pastf $strend2
+ 
+ will              $u+		$only $verbf $strend2
+ //will                            $noun  // but not "this/these/that/those will"
+-(will to)        wIlt@5
++(will to)        wIl||t@5
+ would             $u+           $verbf $only $strend2
+-(would have)     w%Udh%a#v      $pastf
+-(would have)     wUdhav         $pastf $atend
+-(would have to)  wUdhavt@5	$u2 $verbf $strend2
+-(wouldn't have)  wUd@-nt@v	$u1 $pastf $strend2
+-(wouldn't have to)  ,wUd@-ntavt@5       $verbf $strend2
++(would have)     w%Ud||h%a#v      $pastf
++(would have)     wUd||hav         $pastf $atend
++(would have to)  wUd||hav||t@5	$u2 $verbf $strend2
++(wouldn't have)  wUd@-nt||@v	$u1 $pastf $strend2
++(wouldn't have to)  ,wUd@-nt||av||t@5       $verbf $strend2
+ won't            woUnt		$u+ $verbf $strend2 $only
+ wouldst           $u+
+-(won't have)     woUnta#v	$pastf $u1
+-(won't have)     woUnthav	$pastf $atend
+-(won't have it)  woUnthavIt      $u2+
+-(won't have to)  w'oUntavt@5	$verbf $strend2
++(won't have)     woUnt||a#v	$pastf $u1
++(won't have)     woUnt||hav	$pastf $atend
++(won't have it)  woUnt||hav||It      $u2+
++(won't have to)  w'oUnt||av||t@5	$verbf $strend2
+ 
+ must                            $verbf
+-(must have)      mVsta#v        $pastf $1
+-(must have)      mVsthav        $pastf $atend
+-(must have to)   m,Vstavt@5     $pastf
++(must have)      mVst||a#v        $pastf $1
++(must have)      mVst||hav        $pastf $atend
++(must have to)   m,Vst||av||t@5     $pastf
+ mustn't          mVs@-nt        $verbf
+-(mustn't have)   mVs@-ntha#v    $pastf $u1+
+-(mustn't have to) m'Vs@-nthavt@5  $pastf
++(mustn't have)   mVs@-nt||ha#v    $pastf $u1+
++(mustn't have to) m'Vs@-nt||hav||t@5  $pastf
+ 
+ shall            ,Sal           $verbf $only $strend2
+ shalt            ,Salt          $verbf $only
+ should           ,SUd           $verbf $only $strend2
+-(should have)    SUd@v          $pastf $u1+
+-(should have)    SUdhav         $atend
+-(should have it)  SUdhavIt	$u2+
+-(should have to)  SUdhavt@5	$u2 $verbf $strend2
++(should have)    SUd||@v          $pastf $u1+
++(should have)    SUd||hav         $atend
++(should have it)  SUd||hav||It	$u2+
++(should have to)  SUd||hav||t@5	$u2 $verbf $strend2
+ shouldn't        ,SUd@-nt	$verbf $strend2 $only
+-(shouldn't have) SUd@-nth@v	$pastf $u1+
+-(shouldn't have to) 'SUd@-ntavt@5	$verbf $strend2
++(shouldn't have) SUd@-nt||h@v	$pastf $u1+
++(shouldn't have to) 'SUd@-nt||av||t@5	$verbf $strend2
+ shalln't         ,SA:nt		$verbf $strend2
+ shan't           ,SA:nt		$verbf $strend2
+ 
+ can              %kan		$verbf $only $strend2
+ can't            kA:nt		$verbf $only $strend2
+ ?3 cannot        $2		$verbf $only $strend2
+-(can't have)     kA:nta#v	$pastf
+-(can't have to)   ,kA:nt'avt@5	$verbf $atend
++(can't have)     kA:nt||a#v	$pastf
++(can't have to)   ,kA:nt||'av||t@5	$verbf $atend
+ ?3 can't         kant		$verbf $only $strend2
+-?3 (can't have)  kanta#v	$pastf
+-?3 (can't have to)   ,kant'avt@5       $verbf $atend
++?3 (can't have)  kant||a#v	$pastf
++?3 (can't have to)   ,kant||'av||t@5       $verbf $atend
+ could            %kUd		$verbf $strend2 $only
+-(could have)     ,kUda#v	$pastf
+-(could have)     kUdhav		$pastf $atend
+-(could have to)  kUdhavt@5	$u2 $verbf $strend2
+-(could have it)  kUdh'avIt
++(could have)     ,kUd||a#v	$pastf
++(could have)     kUd||hav		$pastf $atend
++(could have to)  kUd||hav||t@5	$u2 $verbf $strend2
++(could have it)  kUd||h'av||It
+ couldn't         ,kUd@-nt        $verbf $strend2
+-(couldn't have)  kUd@-nt@v       $pastf $u1+
+-(couldn't have to)  'kUd@-ntavt@5     $verbf $strend2
++(couldn't have)  kUd@-nt||@v       $pastf $u1+
++(couldn't have to)  'kUd@-nt||av||t@5     $verbf $strend2
+ 
+ may              meI		$verbf $strend2
+-(may have)       meIha#v	$pastf $u1+
+-(may have to)    ,meIh'avt@5	$verbf $atend
++(may have)       meI||ha#v	$pastf $u1+
++(may have to)    ,meI||h'av||t@5	$verbf $atend
+ might            ,maIt		$verbf $strend2 $only
+-(might have)     maItha#v	$pastf $u1+
+-(might have to)  ,maIth'avt@5	$verbf $atend
++(might have)     maIt||ha#v	$pastf $u1+
++(might have to)  ,maIt||h'av||t@5	$verbf $atend
+ 
+ have             hav		$pastf $only $u $strend2
+ haves            havz
+-(have been)      %ha#v%bIn	$pastf
+-(have not)       ha#vn,0t	$pastf
+-(have not)       ha#vn0t	$pastf $atend
++(have been)      %ha#v||%bIn	$pastf
++(have not)       ha#v||n,0t	$pastf
++(have not)       ha#v||n0t	$pastf $atend
+ has              %ha#z		$pastf $only
+ has              haz		$only $atend
+-(has been)       %ha#z%bIn	$pastf
++(has been)       %ha#z||%bIn	$pastf
+ (has-been)       hazbi:n	$noun
+-(has to)         haztu:		$atend
+-(has not)        h@zn%0t	$pastf
+-(has not)        ha#zn0t	$pastf $atend
+-(has it)         h,azI2t		$atend
++(has to)         haz||tu:		$atend
++(has not)        h@z||n%0t	$pastf
++(has not)        ha#z||n0t	$pastf $atend
++(has it)         h,az||I2t		$atend
+ has              haz		$allcaps
+ hath             %haT		$pastf $only
+ had              %had		$pastf $strend2 $only
+ had              ,had		$atend
+-(had to)         h%adt@5
+-(had to)         hadtu:		$atend
+-(had been)       %ha#d%bIn	$pastf
+-(had it)         h,adI2t
+-(had them)       h,adDEm
+-(had one)        hadw02n	$atend
++(had to)         h%ad||t@5
++(had to)         had||tu:		$atend
++(had been)       %ha#d||%bIn	$pastf
++(had it)         h,ad||I2t
++(had them)       h,ad||DEm
++(had one)        had||w02n	$atend
+ (had any)        h,ad||,Eni
+ (had some)       h,ad||sVm
+ having           ,havIN		$strend2 $pastf $only
+@@ -5466,16 +5466,16 @@ gone             %gO2n		$strend2 $only
+ went             %wEnt		$strend2 $only
+ 
+ do               du:		$verbf
+-(do not)         du:n0t		$verbf $u2+
++(do not)         du:||n0t		$verbf $u2+
+ does             dVz		$verbf
+-(does not)       dVzn0t		$verbf $u2+
++(does not)       dVz||n0t		$verbf $u2+
+ doth             dVT		$u+
+ don't            doUnt		$verbf
+ doesn't          dVz@nt		$verbf
+ doesnt           dVz@nt		$verbf
+ doing            ,du:IN		$strend2 $only
+ did              dId		$verbf
+-(did not)        dIdn0t		$verbf $u2+
++(did not)        dId||n0t		$verbf $u2+
+ didn't           dIdnt		$verbf
+ done             dVn
+ 
+@@ -5497,7 +5497,7 @@ you're           %jO@
+ they're          %DeI3
+ it'd             %It@d
+ that'd           %Dat@d
+-(that's it)	Dats'It
++(that's it)	Dats||'It
+ there'd          %De@d
+ 
+ I'll             aIl		$u $verbf
+@@ -5515,21 +5515,21 @@ she's            Si:z		$u $pastf
+ we've            wi:v		$u $pastf
+ they've          DeIv		$u $pastf
+ 
+-(I've had)	aIvhad		$u2+
+-(you've had)	ju:vhad		$u2+
+-(he's had)	hi:zhad		$u2+
+-(she's had)	Si:zhad		$u2+
+-(it's had)	Itshad		$u2+
+-(we've had)	wi:vhad		$u2+
+-(they've had)	DeIvhad		$u2+
++(I've had)	aIv||had		$u2+
++(you've had)	ju:v||had		$u2+
++(he's had)	hi:z||had		$u2+
++(she's had)	Si:z||had		$u2+
++(it's had)	Its||had		$u2+
++(we've had)	wi:v||had		$u2+
++(they've had)	DeIv||had		$u2+
+ 
+ we'd             wi:d		$u $pastf
+ 
+ I                aI		$u+ $verbf $only
+-(I am)           %aIa#m
+-(I am)           %aIam		$atend
+-(I shall)        %aIS,a#l
+-(I shall)        aIS'al		$atend
++(I am)           %aI||a#m
++(I am)           %aI||am		$atend
++(I shall)        %aI||S,a#l
++(I shall)        aI||S'al		$atend
+ he               hi:		$u $verbsf
+ she              Si:		$u $only $verbsf
+ it               It#		$u $verbsf
+@@ -5539,8 +5539,8 @@ it               It#		$u $verbsf
+ ?3 (it was)      %It||wVz	$atend
+ it               		$allcaps $abbrev
+ we               wi:		$u $verbf $only
+-(we shall)       w%i:S,a#l
+-(we shall)       wi:S'al	$atend
++(we shall)       w%i:||S,a#l
++(we shall)       wi:||S'al	$atend
+ you              ju:		$u $verbf
+ they             DeI		$u $verbf
+ 
+@@ -5583,8 +5583,8 @@ someone          sVmw02n
+ although         O:lD'oU	$pause
+ and              and		$u $pause $only
+ as               %az		$only
+-(as is)          ,az,Iz		$pause
+-(as it is)       ,azIt,Iz	$u+
++(as is)          ,az||,Iz		$pause
++(as it is)       ,az||It||,Iz	$u+
+ because          bIk02z		$2 $pause
+ once             		$pause
+ or               O@		$u $pause $only
+@@ -5618,48 +5618,48 @@ still            		$verbf
+ already          O:lrEdi	$u2 $verbf $strend2
+ 
+ not              ,n0t		$verbextend $only $strend
+-(not have)       n0ta#v		$pastf $u1
+-(not have)       n0thav		$pastf $atend
+-(not have to)    ,n0thavt@5	$pastf $strend
+-(not a)          ,n0t@		$nounf
++(not have)       n0t#||a#v		$pastf $u1
++(not have)       n0t||hav		$pastf $atend
++(not have to)    ,n0t||hav||t@5	$pastf $strend
++(not a)          ,n0t#||@		$nounf
+ not              n0t		$allcaps $only $verbextend    // don't spell "NOT"; speak it with stress
+ only             oUnli		$verbextend
+ 
+ any              ,Eni		$nounf $only
+ many             mEni		$nounf
+-(many of)        mEnI|@v
++(many of)        mEnI||@v
+ some             ,sVm		$nounf $unstressend $only
+-(some one)       sVmw02n
++(some one)       sVm||w02n
+ one              w02n		$nounf $onlys $unstressend
+ ones             w02nz		$only $unstressend
+ 
+ this             DIs		$u+ $nounf $verbsf
+-(this one)       D'Isw,02n	$verbsf
++(this one)       D'Is||w,02n	$verbsf
+ that             Dat		$u $nounf $strend2 $verbsf
+-(that a)         ,Dat@		$nounf
++(that a)         ,Dat#||@		$nounf
+ //(that an)        ,Data#2n	$nounf
+-(that it)        ,Da#tIt	$verbsf
+-(that it)        Dat'It		$atend
++(that it)        ,Da#t#||It	$verbsf
++(that it)        Dat||'It		$atend
+ (that is)        Dat||'Iz	$atend
+ (that was)       Da#t||w02z	$atend
+-(that one)       D'atw,02n
+-(that the)       %DatD@2
+-(that has been)  Da#tha#zbIn	$u+
+-(that's been)    Da#tsbIn	$u+
++(that one)       D'at||w,02n
++(that the)       %Dat||D@2
++(that has been)  Da#t||ha#z||bIn	$u+
++(that's been)    Da#ts||bIn	$u+
+ these            Di:z		$u $nounf $strend2 $only
+ those            DoUz		$u $nounf $strend2 $only
+ there            De@		$u $strend2 $only
+ there've	 De@v		$u
+-(there are)      D%e@,A@	$strend
+-(there is)       De@'Iz		$atend
+-(there be)       De@b'i:
+-(there was)      D%e@w,0z	$strend
+-?3 (there was)   D%e@w,Vz	$strend
+-(there were)     D%e@,w3:	$strend
++(there are)      D%e@||,A@	$strend
++(there is)       De@||'Iz		$atend
++(there be)       De@||b'i:
++(there was)      D%e@||w,0z	$strend
++?3 (there was)   D%e@||w,Vz	$strend
++(there were)     D%e@||,w3:	$strend
+ 
+ than             Da#n		$u $only
+-(than a)         ,Dan@		$nounf
+-(than an)        ,Dan@n		$nounf
++(than a)         ,Dan||@		$nounf
++(than an)        ,Dan||@n		$nounf
+ then             DEn		$verbf 
+ 
+ // these should be stressed at the start of a sentence
+diff --git i/src/libespeak-ng/translate.c w/src/libespeak-ng/translate.c
+index 34cc0e1..ea486ba 100644
+--- i/src/libespeak-ng/translate.c
++++ w/src/libespeak-ng/translate.c
+@@ -408,6 +408,7 @@ static int TranslateWord2(Translator *tr, char *word, WORD_TAB *wtab, int wtab_r
+ {
+ 	int flags = 0;
+ 	int stress;
++	int phrase_word = 0;
+ 	int next_stress;
+ 	int next_tone = 0;
+ 	unsigned char *p;
+@@ -697,8 +698,11 @@ static int TranslateWord2(Translator *tr, char *word, WORD_TAB *wtab, int wtab_r
+ 		else if (ph_code == phonEND_WORD) {
+ 			// a || symbol in a phoneme string was used to indicate a word boundary
+ 			// Don't add this phoneme to the list, but make sure the next phoneme has
+-			// a newword indication
+-			srcix = source_ix+1;
++			// a newword indication, unless a phrase's next word is hyphenated
++			// to this one ("no-one"), which is written as one word
++			phrase_word++;
++			if (!((flags & FLAG_SKIPWORDS) && phrase_word < wtab_remaining && (wtab[phrase_word].flags & FLAG_HYPHEN)))
++				srcix = source_ix+1;
+ 		} else if (ph_code == phonX1) {
+ 			// a language specific action
+ 				flags |= FLAG_DOUBLING;

@@ -4,15 +4,14 @@ set -euo pipefail
 src=$(realpath "${1:?pass the pinned upstream espeak-ng checkout}")
 [[ $(git -C "$src" rev-parse HEAD) == ee9fa7cc4704d683020526f47a9655f14c8d5f4c ]]
 cd "$(dirname "$0")"
+git -C "$src" apply --reverse --check "$PWD/phrases.patch" || { echo "apply phrases.patch to $src first (see README.md)" >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-# Reuse native tables when available, otherwise compile them on the host.
+# The native build compiles the tables, and is the espeak-ng that training runs. Always built, so that
+# the tables follow the patched dictionaries.
+cmake -S "$src" -B "$src/build" -DENABLE_TESTS=OFF
+cmake --build "$src/build" -j4
 data="$src/build/espeak-ng-data"
-if [[ ! -f "$data/phondata" ]]; then
-    cmake -S "$src" -B "$tmp/native" -DENABLE_TESTS=OFF
-    cmake --build "$tmp/native" --target data -j4
-    data="$tmp/native/espeak-ng-data"
-fi
 emcmake cmake -S "$src" -B "$tmp/cross" -DCMAKE_BUILD_TYPE=MinSizeRel \
     -DCMAKE_C_FLAGS=-flto -DCMAKE_CXX_FLAGS=-flto -DENABLE_TESTS=OFF \
     -DUSE_ASYNC=OFF -DUSE_KLATT=OFF -DUSE_MBROLA=OFF -DUSE_LIBSONIC=OFF \
@@ -37,4 +36,4 @@ emcc -Oz -flto phonemize.c -I"$src/src/include" -I"$src/src/libespeak-ng" \
     -sEXPORTED_RUNTIME_METHODS=ccall,FS,stringToNewUTF8,UTF8ToString -o dist/espeak.mjs
 cp index.mjs dist/
 mkdir -p dist/source
-cp build.sh phonemize.c index.mjs COPYING* README.md dist/source/
+cp build.sh phrases.patch phonemize.c index.mjs COPYING* README.md dist/source/
