@@ -46,15 +46,15 @@ figcaption, details { margin-top: .5em; font-size: 14px; color: var(--muted); }
 </details>
 </figure>
 <p>Download <a id="voice">this voice</a> (<a href="https://huggingface.co/anchpop/pizza-tts">all of them on Hugging Face</a>), <a href="https://github.com/anchpop/lexide/tree/main/tts">read the code</a>, or use it today:</p>
-<pre aria-label="Browser JavaScript example"><code>import {loadVoice} from './v37/index.js'
+<pre aria-label="Browser JavaScript example"><code>import {loadVoice} from './v38/index.js'
 import {loadEspeak} from './espeak-ng/index.mjs'
 
 const espeak = await loadEspeak('en-us')
 const voice = await loadVoice('eng', espeak)
 const {samples, sampleRate} = await voice.speak('Hello!')
 voice.release()</code></pre>
-<p><a href="./v37/frontend-notices.txt">Front-end and dictionary licenses</a> · <a href="./v36/voices/NOTICE.txt">Google’s small BERT</a>, in the English voice (<a href="./v36/voices/LICENSE-BERT.txt">Apache 2.0</a>)</p>
+<p><a href="./v38/frontend-notices.txt">Front-end and dictionary licenses</a> · <a href="./v36/voices/NOTICE.txt">Google’s small BERT</a>, in the English voice (<a href="./v36/voices/LICENSE-BERT.txt">Apache 2.0</a>)</p>
 </main>
-<script type="module" src="./demo.js?v=37c"></script>
+<script type="module" src="./demo.js?v=38"></script>
 </body>
 </html>
