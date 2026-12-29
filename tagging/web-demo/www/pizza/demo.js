@@ -104,7 +104,7 @@ el('demo').onsubmit = event => {
   listen(speak, async () => {
     // English has an instant sample while its first local reading is being prepared.
     if (current.language === 'eng' && text === current.text && !current.sample) {
-      return context.decodeAudioData(await (await read('./clips/default.mp3?v=37')).arrayBuffer())
+      return context.decodeAudioData(await (await read('./clips/default.mp3?v=37c')).arrayBuffer())
     }
     const {samples, sampleRate} = text === current.text && current.sample
       ? current.sample : await synthesize(await prepare(current), text)
@@ -144,7 +144,7 @@ async function chart() {
     button.textContent = 'Play'
     button.setAttribute('aria-label', name + ' audio sample')
     button.onclick = () => listen(button, async () => {
-      const response = await read('./clips/' + id + '.mp3?v=37b')
+      const response = await read('./clips/' + id + '.mp3?v=37c')
       return context.decodeAudioData(await response.arrayBuffer())
     })
     const track = document.createElement('div')

@@ -1,7 +1,7 @@
 // One bundle per language reads both yap grams and text.
 export const voiceUrl = (hash: string) => `https://voices.yap.town/${hash}.safetensors`
 export const voices = new Map([
-  ['eng', '29235771efdd98b6bd4d974dc78c8c756d56cb4a3a4c9a49f940e42ab5d058bf'],
+  ['eng', 'd1e2ccb3e083b92c818e8cc0611baf6febc0e8f03debafc793754a6339f8e217'],
   ['fra', 'bb0f4f497ef527fa4ad9839ce3ccb9c52b05ba25bde71faf0a4ed04249cf3a08'],
   ['deu', '16b980cc3f83343fad5e9470587e387f8376e79166efb5adf7e3459287cf2ea7'],
   ['ita', '10eb3463019b75eede42fbb9d16fb487a82406c2278ab25912f215495a7c71c7'],
