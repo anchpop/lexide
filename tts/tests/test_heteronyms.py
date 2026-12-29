@@ -1,68 +1,44 @@
-"""Exercise the trainer without eSpeak, a voice download or paid compute."""
+"""Exercise the trainer without eSpeak, a voice download or a labelling model."""
 import json
-import os
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
 import unittest
 
-from scripts.train_heteronyms import examples, publish, train
+import numpy as np
+
+from scripts.train_heteronyms import NAMES, ROOT, heads, label, spans
+
+TABLE = {'read': [dict(gloss='present', readings=['ɹ ˈiː d']), dict(gloss='past', readings=['ɹ ˈɛ d', 'ɹ ɛ d'])]}
 
 
-def contrast(stock_perfect=False):
-    for split in ('train', 'dev', 'test'):
-        for i in range(60):
-            phone = 'a' if i % 3 else 'b'
-            yield split, phone, phone if stock_perfect else 'a', [1 if phone == 'a' else -1] * 128
+def rows(stock):
+    for i in range(200):
+        yield dict(text=f'sentence {i}', word='read', span=(0, 4), sense=i % 2, stock=stock(i % 2))
 
 
 class HeteronymTests(unittest.TestCase):
-    def test_split_and_alignment(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'cells.jsonl'
-            rows = [dict(text=text, grams=[dict(words=text.rstrip('!').split(), phonemes=phones)])
-                    for text, phones in [('Ab cd', 'a # b'), ('Ab cd', 'a # b'),
-                                         ('ab cd!', 'a # b'), ('A b', 'a')]]
-            path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
-            first, second = examples(path)
-            self.assertEqual(first[1:], second[1:])
-            self.assertEqual(first[2:], (['ab', 'cd'], ['a', 'b']))
+    def test_corrects_the_front_end(self):
+        found = list(rows(lambda sense: 'ɹ ˈiː d'))
+        features = np.array([[1, 0] if r['sense'] else [-1, 0] for r in found], 'f2')
+        (word,), (weight,), report = heads(TABLE, found, features)
+        self.assertEqual(word['readings'], [s['readings'] for s in TABLE['read']])
+        self.assertEqual([int((weight @ x + word['bias']).argmax()) for x in ([-1, 0], [1, 0])], [0, 1])
+        self.assertEqual(report['read']['after'], report['read']['held'])
 
-    def test_canonical_recovery(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'clitic.jsonl'
-            # Run in a fresh interpreter: pizza.text binds the voice at import.
-            def row(words, phones):
-                gram = dict(words=words, phonemes=phones, count=0, pos=['X'] * len(words))
-                return json.dumps(dict(text=' '.join(words), grams=[gram])) + '\n'
-            path.write_text(row(['do', "n't", 'read'], 'd ˈoʊ n t # ɹ ˈiː d')
-                            + row(['a', 'b', 'c'], 'æ # b')
-                            + row(['bad', "'s"], 'not_in_inventory'))
-            self.assertEqual(list(examples(path)), [])
-            output = subprocess.check_output([sys.executable, '-c',
-                'from scripts.train_heteronyms import examples, tokenizer; '
-                'import sys,json,pathlib; print(json.dumps(list(examples('
-                'pathlib.Path(sys.argv[1]), tokenizer("eng", False)))))', str(path)],
-                cwd=Path(__file__).resolve().parents[1], env={**os.environ, 'PIZZA_LANGUAGE': 'fra'})
-            recovered, = json.loads(output)
-            self.assertEqual(recovered[2:], [["don't", 'read'], ['d ˈoʊ n t', 'ɹ ˈiː d']])
+    def test_leaves_a_front_end_that_is_right(self):
+        found = list(rows(lambda sense: TABLE['read'][sense]['readings'][-1]))
+        self.assertEqual(heads(TABLE, found, np.ones((200, 2), 'f2'))[0], [])
 
-    def test_winner(self):
-        head, report = train(list(contrast()))
-        self.assertEqual(head['phones'], ['a', 'b'])
-        self.assertEqual(report['test']['baseline'], 40)
-        self.assertEqual(report['test']['corrected'], 60)
-        self.assertEqual(report['test']['losses'], 0)
-        # Test labels must not change admission, the head or its threshold.
-        flipped = [(s, 'a' if s == 'test' else g, b, x) for s, g, b, x in contrast()]
-        self.assertEqual(head, train(flipped)[0])
+    def test_people_overrule_the_model(self):
+        row = dict(text='I read it', word='read', span=(2, 6))
+        self.assertEqual(label(TABLE, [row], {('I read it', 'read', 2, 6): 'ɹ ˈɛ d'}, 'eng', 'http://nowhere.invalid'), [1])
 
-    def test_fallback(self):
-        self.assertIsNone(train(list(contrast(True)))[0])
-        constant = [(s, g, 'c', [1.] * 128) for s, g, b, x in contrast()]
-        self.assertIsNone(train(constant)[0])
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'heads.json'
-            publish({'x': list(contrast())}, {}, 'eng', path, 257)
-            self.assertEqual(json.loads(path.read_text())['heads'], {})
+    def test_spans(self):
+        self.assertEqual(spans('I read, then READ', ['i', 'read', 'then', 'read']), [(0, 1), (2, 6), (8, 12), (13, 17)])
+
+    def test_lists(self):
+        for language in NAMES:
+            for word, senses in json.loads((ROOT / f'pizza/heteronyms/{language}.json').read_text(encoding='utf-8')).items():
+                readings = [r for s in senses for r in s['readings']]
+                self.assertGreater(len(senses), 1, word)
+                self.assertEqual(len(readings), len(set(readings)), word)
+                self.assertLessEqual(sum(not s['readings'] for s in senses), 1, word)

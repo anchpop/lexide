@@ -1,5 +1,5 @@
 // Build with `cd tts/runtime && cargo build --release --example pizza_frontend`.
-// node pizza_frontend.mjs BUNDLE SITE_ESPEAK_DIR [HEADS_JSON] [--no-features]
+// node pizza_frontend.mjs BUNDLE SITE_ESPEAK_DIR [--no-features]
 // One {text} or {grams} per line. Explicit grams bypass pronunciation corrections.
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
@@ -9,7 +9,7 @@ import {createInterface} from 'node:readline'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 
 const [bundle, dir, ...options] = process.argv.slice(2)
-if (!dir) throw new Error('expected BUNDLE SITE_ESPEAK_DIR [HEADS_JSON] [--no-features]')
+if (!dir) throw new Error('expected BUNDLE SITE_ESPEAK_DIR [--no-features]')
 // Run the unmodified site module (including its dictionaries) entirely offline.
 globalThis.fetch = async url => new Response(await readFile(new URL(url)), {
   headers: {'Content-Type': String(url).endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream'},

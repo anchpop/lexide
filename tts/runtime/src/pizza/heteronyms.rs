@@ -1,62 +1,78 @@
-//! Optional learned, per-spelling linear heads. The browser and training
-//! data generator share both the decision and the eSpeak word alignment.
-use super::{Input, PizzaVoice, bert, tokenize::Frontend};
+//! Learned classifiers, one per ambiguous spelling, that choose its reading from what BERT says of its sentence.
+use super::{Input, PizzaVoice, Weights, bert, tokenize::Frontend};
 use crate::Gram;
 use serde::Deserialize;
 use std::collections::HashMap;
 
 #[derive(Deserialize)]
-struct Head {
-    phones: Vec<String>,
-    weight: Vec<Vec<f32>>,
+struct Entry {
+    word: String,
+    readings: Vec<Vec<String>>,
     bias: Vec<f32>,
-    threshold: f32,
 }
-#[derive(Deserialize)]
-pub(super) struct Heads {
-    language: String,
-    heads: HashMap<String, Head>,
+struct Head {
+    /// What each sense may sound like next to different words, the usual one
+    /// first. A sense without readings leaves the front end's.
+    readings: Vec<Vec<String>>,
+    bias: Vec<f32>,
+    /// The first sense's row of the weight table; the others follow.
+    row: usize,
 }
+pub(super) struct Heads(HashMap<String, Head>);
+
+const WEIGHT: &str = "heteronyms";
+
 impl Heads {
-    pub(super) fn load(
-        value: serde_json::Value,
-        language: &str,
-        frontend: &Frontend,
-        width: usize,
-    ) -> Result<Self, String> {
-        let heads: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
-        if heads.language != language {
-            return Err("heteronym language mismatch".into());
-        }
-        for (word, h) in &heads.heads {
-            let n = h.phones.len();
-            if word.is_empty()
-                || n < 2
-                || h.weight.len() != n
-                || h.bias.len() != n
-                || !(0.0..=1.).contains(&h.threshold)
-                || h.weight
-                    .iter()
-                    .any(|v| v.len() != width || v.iter().any(|x| !x.is_finite()))
-                || h.bias.iter().any(|x| !x.is_finite())
-            {
-                return Err(format!("invalid heteronym head for {word}"));
-            }
-            for phones in &h.phones {
+    pub(super) fn load(weights: &Weights, frontend: &Frontend) -> Result<Self, String> {
+        let entries: Vec<Entry> =
+            serde_json::from_value(weights.manifest["heteronyms"]["words"].clone())
+                .map_err(|e| e.to_string())?;
+        let mut row = 0;
+        let mut heads = HashMap::new();
+        for Entry {
+            word,
+            readings,
+            bias,
+        } in entries
+        {
+            for phonemes in readings.iter().flatten() {
                 let input = frontend.prepare(&[Gram {
                     words: vec![word.clone()],
                     pos: vec!["X".into()],
                     count: 0.,
-                    phonemes: phones.clone(),
+                    phonemes: phonemes.clone(),
                 }])?;
-                if input.words.len() != 1 || input.words[0] != *word || input.seq.len() > 512 {
+                if input.words != [word.as_str()] {
                     return Err(format!("invalid heteronym pronunciation for {word}"));
                 }
             }
+            if readings.len() != bias.len() {
+                return Err(format!("invalid heteronym head for {word}"));
+            }
+            let n = bias.len();
+            heads.insert(
+                word,
+                Head {
+                    readings,
+                    bias,
+                    row,
+                },
+            );
+            row += n;
         }
-        Ok(heads)
+        if weights.tensors.get(WEIGHT).map(|t| &t.shape[..]) != Some(&[row, weights.bert_width()]) {
+            return Err("invalid heteronym weights".into());
+        }
+        Ok(Self(heads))
     }
-    fn correct(&self, grams: &mut [Gram], input: &Input, features: &[f32]) -> bool {
+    fn correct(
+        &self,
+        weights: &Weights,
+        grams: &mut [Gram],
+        input: &Input,
+        features: &[f32],
+    ) -> bool {
+        let width = weights.bert_width();
         let mut offset = 0;
         let mut changed = false;
         for gram in grams {
@@ -74,18 +90,16 @@ impl Heads {
             let mut replace = false;
             for (i, group) in groups.iter_mut().enumerate() {
                 let idx = start + i;
-                let Some(word) = input.words.get(idx) else {
-                    continue;
-                };
-                let Some(head) = self.heads.get(word) else {
-                    continue;
-                };
-                let width = head.weight[0].len();
-                if gram.words[i].to_lowercase() == *word
-                    && let Some(phones) = head.predict(&features[idx * width..][..width])
-                    && *group != phones
+                if let Some(word) = input.words.get(idx)
+                    && gram.words[i].to_lowercase() == *word
+                    && let Some(head) = self.0.get(word)
+                    && let Some(reading) = head.reading(
+                        |sense| weights.row(WEIGHT, head.row + sense),
+                        &features[idx * width..][..width],
+                        group,
+                    )
                 {
-                    *group = phones;
+                    *group = reading;
                     replace = true;
                 }
             }
@@ -98,36 +112,25 @@ impl Heads {
     }
 }
 impl Head {
-    fn predict(&self, features: &[f32]) -> Option<&str> {
-        let logits: Vec<f32> = self
-            .weight
-            .iter()
-            .zip(&self.bias)
-            .map(|(w, b)| w.iter().zip(features).map(|(a, x)| a * x).sum::<f32>() + b)
-            .collect();
-        let mut best = 0;
-        for i in 1..logits.len() {
-            if logits[i] > logits[best] {
-                best = i;
-            }
-        }
-        let confidence = 1. / logits.iter().map(|x| (x - logits[best]).exp()).sum::<f32>();
-        (confidence >= self.threshold).then_some(self.phones[best].as_str())
+    /// The sentence's sense, unless the front end already has one of its readings.
+    fn reading<'a>(
+        &self,
+        weight: impl Fn(usize) -> &'a [f32],
+        features: &[f32],
+        stock: &str,
+    ) -> Option<&str> {
+        let score = |sense: usize| {
+            let row = weight(sense).iter().zip(features);
+            row.map(|(w, x)| w * x).sum::<f32>() + self.bias[sense]
+        };
+        let sense = (0..self.bias.len()).max_by(|&a, &b| score(a).total_cmp(&score(b)))?;
+        let readings = &self.readings[sense];
+        (!readings.iter().any(|r| r == stock))
+            .then(|| readings.first())?
+            .map(String::as_str)
     }
 }
 impl PizzaVoice {
-    /// Use exported heads without repacking the voice during offline training.
-    pub fn set_heteronyms(&mut self, value: serde_json::Value) -> Result<(), String> {
-        self.heads = Some(Heads::load(
-            value,
-            self.weights.manifest["frontend"]["language"]
-                .as_str()
-                .unwrap(),
-            &self.frontend,
-            self.weights.bert_width(),
-        )?);
-        Ok(())
-    }
     fn prepare_site(&self, grams: &mut [Gram], compute: bool) -> Result<(Input, Vec<f32>), String> {
         let mut input = self.frontend.prepare(grams)?;
         let features = if compute || self.heads.is_some() {
@@ -136,7 +139,7 @@ impl PizzaVoice {
             vec![]
         };
         if let Some(heads) = &self.heads
-            && heads.correct(grams, &input, &features)
+            && heads.correct(&self.weights, grams, &input, &features)
         {
             let corrected = self.frontend.prepare(grams)?;
             if input.words != corrected.words
@@ -210,51 +213,22 @@ impl PizzaVoice {
 mod tests {
     use super::*;
     #[test]
-    fn context_confidence_and_unmatched_groups() {
-        let mut weight = vec![vec![0.; 128]; 2];
-        weight[1][0] = 1.;
+    fn chooses_a_sense_but_keeps_its_variants() {
+        let reading = |s: &str| s.to_string();
         let head = Head {
-            phones: vec!["a".into(), "b c".into()],
-            weight,
-            bias: vec![0.; 2],
-            threshold: 0.8,
-        };
-        let heads = Heads {
-            language: "eng".into(),
-            heads: HashMap::from([("word".into(), head)]),
-        };
-        let input = Input {
-            seq: vec![],
-            words: vec![
-                "".into(),
-                "".into(),
-                "word".into(),
-                "word".into(),
-                "word".into(),
+            readings: vec![
+                vec![reading("a"), reading("a z")],
+                vec![reading("b")],
+                vec![],
             ],
-            piece_ids: vec![],
-            piece_owners: vec![],
+            bias: vec![0., 0., -1.],
+            row: 0,
         };
-        let mut features = vec![0.; 128 * 5];
-        features[128 * 2] = 8.;
-        features[128 * 4] = -8.;
-        let mut grams = vec![
-            Gram {
-                words: vec!["word".into()],
-                pos: vec![],
-                count: 0.,
-                phonemes: "x # y".into(),
-            },
-            Gram {
-                words: vec!["Word".into(), "word".into(), "word".into()],
-                pos: vec![],
-                count: 0.,
-                phonemes: "x # y # z".into(),
-            },
-        ];
-        assert!(heads.correct(&mut grams, &input, &features));
-        assert_eq!(grams[0].phonemes, "x # y");
-        assert_eq!(grams[1].phonemes, "b c # y # a");
-        assert!(!heads.correct(&mut grams, &input, &features));
+        let weight = [[1., 0.], [-1., 0.], [0., 9.]];
+        let choose = |x: [f32; 2], stock| head.reading(|sense| &weight[sense], &x, stock);
+        assert_eq!(choose([1., 0.], "b"), Some("a"));
+        assert_eq!(choose([1., 0.], "a z"), None);
+        assert_eq!(choose([-1., 0.], "a z"), Some("b"));
+        assert_eq!(choose([-1., 1.], "c"), None);
     }
 }

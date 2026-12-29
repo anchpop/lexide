@@ -66,9 +66,9 @@ def inputs(p, public=False):
     return (torch.tensor(p.ids), lex, torch.tensor(p.word), torch.tensor([word_bytes(w) for w in p.words]))
 
 
-def front(voice=None, heads=None):
+def front(voice=None, features=True):
     """The command that turns {"text"} rows into rows with the "grams" the public voice reads, or an "error". With a
-    voice, it also gives the runtime's word features ("features"), and the readings its ``heads`` choose ("corrected")."""
+    voice, it also gives the readings the voice's heads choose ("corrected"), and its word features ("features")."""
     root = Path(__file__).resolve().parents[1]
     if LANGUAGE in ("hin", "zho-hans", "jpn", "kor", "tha"):
         command = f"{root}/frontends/target/release/examples/pairs {LANGUAGE}"
@@ -76,7 +76,7 @@ def front(voice=None, heads=None):
         command = f"LANGUAGE_CODE={LANGUAGE} {sys.executable} {root}/plain/stock_espeak.py /dev/stdin /dev/stdout"
     if voice:
         command += f" | {root}/runtime/target/release/examples/pizza_frontend {voice.resolve()}"
-        command += f" {heads.resolve()} --no-features" if heads else ""
+        command += "" if features else " --no-features"
     return ["bash", "-o", "pipefail", "-c", command]
 
 
@@ -96,7 +96,7 @@ def pairs(rows, command, bert, max_tokens):
             stats["frontend_errors"] += 1
             continue
         try:
-            # "corrected": the pronunciation heads' choice, where the front end has them.
+            # "corrected": the pronunciation heads' choice, where a voice has them.
             teacher, student = tokenize(row["grams"]), tokenize(reply.get("corrected", reply["grams"]))
         except (ValueError, IndexError, KeyError):
             stats["invalid"] += 1
@@ -347,7 +347,7 @@ def main():
     for arg in ("teacher", "corpus", "validation", "output"):
         p.add_argument("--" + arg, required=True, type=Path)
     p.add_argument("--heads", type=Path, help="pronunciation heads to apply (scripts/train_heteronyms.py)")
-    p.add_argument("--voice", type=Path, help="exported voice to apply them with")
+    p.add_argument("--voice", type=Path, help="exported voice that has them")
     p.add_argument("--device", default="cuda")
     p.add_argument("--steps", type=int, default=20000)
     p.add_argument("--limit", type=int, default=100000)
@@ -369,7 +369,7 @@ def main():
     teacher.to(a.device).eval().requires_grad_(False)
     optimizer = torch.optim.AdamW(student.parameters(), lr=2.5e-5, weight_decay=0.0)
     rows = select(a.corpus, a.validation, a.limit, rng)
-    data = pairs(rows, front(a.voice, a.heads), tiny.get(tiny.fingerprint(), a.device), max_tokens)
+    data = pairs(rows, front(a.voice, features=False), tiny.get(tiny.fingerprint(), a.device), max_tokens)
     del rows
     if len(data) <= a.held_out:
         p.error("too few aligned examples to train and evaluate")

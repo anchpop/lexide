@@ -146,8 +146,7 @@ pub struct PizzaOptions {
 
 impl PizzaVoice {
     pub fn load(bundle: &[u8]) -> Result<Self, String> {
-        let mut weights = Weights::load(bundle)?;
-        let heads = weights.manifest["heteronyms"].take();
+        let weights = Weights::load(bundle)?;
         let m = &weights.manifest;
         if m["sampleRate"] != 24000
             || m["hop"] != 256
@@ -191,16 +190,9 @@ impl PizzaVoice {
             sample_rate: 24000,
             speakers,
             espeak,
-            heads: if heads.is_null() {
-                None
-            } else {
-                Some(heteronyms::Heads::load(
-                    heads,
-                    m["frontend"]["language"].as_str().unwrap_or_default(),
-                    &frontend,
-                    weights.bert_width(),
-                )?)
-            },
+            heads: (!m["heteronyms"].is_null())
+                .then(|| heteronyms::Heads::load(&weights, &frontend))
+                .transpose()?,
             frontend,
             weights,
         })

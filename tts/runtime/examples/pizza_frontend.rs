@@ -24,15 +24,8 @@ fn handle(voice: &PizzaVoice, line: &str, features: bool) -> Result<Value, Strin
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let mut voice = PizzaVoice::load(&std::fs::read(args.next().ok_or("expected voice file")?)?)?;
-    let mut features = true;
-    for arg in args {
-        if arg == "--no-features" {
-            features = false;
-        } else {
-            voice.set_heteronyms(serde_json::from_slice(&std::fs::read(arg)?)?)?;
-        }
-    }
+    let voice = PizzaVoice::load(&std::fs::read(args.next().ok_or("expected voice file")?)?)?;
+    let features = args.next().as_deref() != Some("--no-features");
     if std::env::var_os("PIZZA_GREET").is_some() {
         println!(
             "{}",

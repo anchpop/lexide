@@ -1,0 +1,11 @@
+{
+ "weg": [{"gloss": "adverb: away, gone", "readings": ["v ˈɛ k"]}, {"gloss": "noun: der Weg, path, way", "readings": ["v ˈeː k"]}],
+ "band": [{"gloss": "noun: das/der Band, ribbon, volume; or verb binden, band", "readings": ["b ˈa n t"]}, {"gloss": "noun: die Band, music group", "readings": ["b ˈɛ n t"]}],
+ "sucht": [{"gloss": "verb suchen: looks for", "readings": ["z ˈuː ç t"]}, {"gloss": "noun: die Sucht, addiction", "readings": ["z ˈʊ x t"]}],
+ "flucht": [{"gloss": "noun: die Flucht, escape", "readings": ["f l ˈʊ x t"]}, {"gloss": "verb fluchen: curses", "readings": ["f l ˈuː x t"]}],
+ "roman": [{"gloss": "noun: novel", "readings": ["r oː m ˈɑː n"]}, {"gloss": "first name Roman", "readings": ["r ˈoː m a n"]}],
+ "perfekt": [{"gloss": "adjective or adverb: perfect", "readings": ["p ɛ ɾ f ˈɛ k t"]}, {"gloss": "noun: das Perfekt, the grammatical tense", "readings": ["p ˈɛɾ f ɛ k t"]}],
+ "august": [{"gloss": "the month", "readings": ["aʊ ɡ ˈʊ s t"]}, {"gloss": "first name August", "readings": ["ˈaʊ ɡ ʊ s t"]}],
+ "service": [{"gloss": "service in a restaurant, shop or company", "readings": ["s ˈɜː v ɪ s"]}, {"gloss": "das Service, a set of dishes", "readings": ["z ɛɾ v ˈiː s"]}],
+ "modern": [{"gloss": "adjective: modern", "readings": ["m oː d ˈɛ ɾ n"]}, {"gloss": "verb: to rot", "readings": ["m ˈoː d ɜ n"]}]
+}

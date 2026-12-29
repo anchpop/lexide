@@ -1,146 +1,142 @@
-"""Mine Yap pronunciation alternatives; fit and gate linear heads on Pizza's own frontend."""
+"""Teach a voice which reading of an ambiguous spelling its sentence asks for; see HETERONYMS.md.
+
+pizza/heteronyms/LANG.json lists the spellings and their senses. Three stages, each kept in --out and skipped when its file exists:
+  occurrences.jsonl   where they are in real sentences (features.npy: what the voice's BERT says of each)
+  labels.json    which sense each occurrence has, by people (--known) or a language model on this machine (--server)
+  heads.safetensors   a linear classifier per spelling that beats the front end on sentences it did not see
+"""
 import argparse
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import hashlib
-import heapq
 import json
-import os
 from pathlib import Path
+import re
 import subprocess
 import sys
-import tempfile
-import unicodedata
+import urllib.request
 
 import numpy as np
+from safetensors.numpy import save_file
 from scipy.optimize import minimize
-from scipy.special import log_softmax, softmax
-from scipy.stats import binomtest
+from scipy.special import log_softmax
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+NAMES = {'eng': 'American English', 'fra': 'French', 'deu': 'German', 'ita': 'Italian', 'por': 'Brazilian Portuguese',
+         'rus': 'Russian', 'zho-hans': 'Mandarin Chinese', 'jpn': 'Japanese'}
+UNSPACED = {'zho-hans', 'jpn'}
 
 
-def tokenizer(language, strict):
-    """Only the CLI selects a voice. pizza.text binds the inventory on import."""
-    if strict:
-        return None
-    os.environ['PIZZA_LANGUAGE'] = language
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from pizza import text
-    if text.LANGUAGE != language:
-        raise ValueError('Run each language in a separate process')
-    return text.tokenize
+# --- occurrences.jsonl, features.npy and labels.json
 
-
-def examples(path, recover=None):
-    """Group duplicates, case variants and punctuation variants in the same split."""
-    seen = set()
-    with path.open(encoding='utf-8') as source:
+def scan(job):
+    path, pattern, cap = job
+    counts, rows = Counter(), []
+    with open(path, encoding='utf-8') as source:
         for line in source:
-            obj = json.loads(line)
-            text = obj['text']
-            if not text.strip() or text in seen:
+            text = json.loads(line)['text'] if path.endswith('.jsonl') else line.strip()
+            if len(text) > 260:
                 continue
-            seen.add(text)
-            words, phones = [], []
-            for gram in obj['grams']:
-                if not gram['phonemes']:
-                    continue
-                groups = gram['phonemes'].split(' # ')
-                if len(groups) != len(gram['words']):
-                    # A clitic, elision or punctuation may occupy its own Yap
-                    # spelling without having a phone group of its own. Retry
-                    # via Pizza, but never guess or line up by partial matches.
-                    if recover is None:
-                        words = []
-                        break
-                    try:
-                        canonical = recover(obj['grams'])
-                    except (KeyError, ValueError, IndexError):
-                        words = []
-                        break
-                    words = list(canonical.words)
-                    phones = [p for g in obj['grams'] if g['phonemes']
-                              for p in g['phonemes'].split(' # ')]
-                    break
-                words.extend(w.lower() for w in gram['words'])
-                phones.extend(groups)
-            if words and all(words) and len(words) == len(phones):
-                key = ' '.join(words).encode()
-                bucket = hashlib.blake2b(key, digest_size=8).digest()[0] % 5
-                split = 'test' if bucket == 0 else 'dev' if bucket == 1 else 'train'
-                yield text, split, words, phones
-
-
-def mine(corpus, inventory, cap, recover=None):
-    counts = defaultdict(Counter)
-    for _, split, words, labels in examples(corpus, recover):
-        if split == 'train':
-            for word, label in zip(words, labels):
-                counts[word][label] += 1
-    candidates = set()
-    for word, readings in counts.items():
-        if (sum(readings.values()) >= 32 and len(readings) >= 2
-                and readings.most_common(2)[1][1] >= 5
-                and all(unicodedata.category(c)[0] in 'LM' for c in word)
-                and all(p.lstrip('ˈˌ').rstrip('ꜜ').rstrip('0123456789') in inventory
-                        for label in readings for p in label.split())):
-            candidates.add(word)
-    print(f'{len(candidates)} recurring ambiguous spellings', flush=True)
-    # Bound compute without preferentially sampling disagreements, any particular
-    # pronunciation, or the start of an alphabetically sorted corpus.
-    selected = defaultdict(list)
-    for text, split, words, labels in examples(corpus, recover):
-        hits = candidates.intersection(words)
-        if hits:
-            rank = int.from_bytes(hashlib.blake2b(text.encode(), digest_size=8).digest(), 'big')
-            for word in sorted(hits):
-                heap = selected[word]
-                heapq.heappush(heap, (-rank, text, split, words, labels))
-                if len(heap) > cap:
-                    heapq.heappop(heap)
-    rows = {}
-    for word, heap in selected.items():
-        for _, text, split, words, labels in heap:
-            rows.setdefault(text, [split, words, labels, []])[3].append(word)
+            hits = {m.lower() for m in pattern.findall(text)}
+            if any(counts[w] < cap for w in hits):
+                counts.update(hits)
+                rows.append((text, hits))
     return rows
 
 
-def extract(rows, command, language):
-    samples, stats = defaultdict(list), Counter()
-    texts = tempfile.TemporaryFile('w+', encoding='utf-8')
-    texts.writelines(json.dumps({'text': text}) + '\n' for text in rows)
-    texts.seek(0)
-    with subprocess.Popen(command, stdin=texts, stdout=subprocess.PIPE, encoding='utf-8') as proc:
-        for (split, words, labels, hits), line in zip(rows.values(), proc.stdout, strict=True):
-            result = json.loads(line)
-            if 'error' in result:
-                stats['errors'] += 1
-                if stats['errors'] <= 3:
-                    print(result['error'], file=sys.stderr)
-                continue
-            if result.get('language') != language:
-                raise ValueError("Frontend language mismatch")
-            if result['corrected'] != result['grams']:
-                raise ValueError("Use a baseline frontend without heteronym heads")
-            baseline = [p for g in result['grams'] if g['phonemes']
-                        for p in g['phonemes'].split(' # ')]
-            vectors = result['features']
-            if words != result['words'] or len(words) != len(baseline):
-                stats['unaligned'] += 1
-                continue
-            if len(vectors) != len(words) or len({len(x) for x in vectors}) != 1:
-                raise ValueError('Expected one embedding per word')
-            stats['aligned'] += 1
-            for i, word in enumerate(words):
-                if word in hits:
-                    samples[word].append((split, labels[i], baseline[i], vectors[i]))
-            if stats['aligned'] % 5000 == 0:
-                print(stats, flush=True)
-    if proc.returncode:
-        raise RuntimeError(f'Frontend failed: {stats}')
-    return samples, stats
+def sample(words, language, sources, cap, first):
+    """The first texts, then up to about cap sentences per spelling from the sources."""
+    edge = ('', '') if language in UNSPACED else (r"(?<![\w'’-])", r"(?![\w'’-])")
+    pattern = re.compile(edge[0] + '(' + '|'.join(map(re.escape, sorted(words, key=len, reverse=True))) + ')' + edge[1], re.I)
+    counts, texts = Counter(), dict.fromkeys(first)
+    with ProcessPoolExecutor(8) as pool:
+        for rows in pool.map(scan, [(str(p), pattern, max(20, cap // 4)) for p in sources]):
+            for text, hits in rows:
+                if text not in texts and any(counts[w] < cap for w in hits):
+                    counts.update(hits)
+                    texts[text] = None
+    return list(texts)
 
+
+def spans(text, words):
+    """Where the front end's words are in the text; None for those it wrote another way."""
+    low, at, found = text.lower(), 0, []
+    for w in words:
+        i = low.find(w, at)
+        found.append(None if i < 0 or i - at > 40 else (i, i + len(w)))
+        if found[-1]:
+            at = i + len(w)
+    return found
+
+
+def occurrences(job):
+    """The front end and BERT on some texts: every occurrence of the wanted words."""
+    texts, words, command = job
+    out, vectors = [], []
+    source = ''.join(json.dumps(dict(text=t)) + '\n' for t in texts)
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding='utf-8') as proc:
+        from threading import Thread
+        Thread(target=lambda: (proc.stdin.write(source), proc.stdin.close()), daemon=True).start()
+        for text, line in zip(texts, proc.stdout, strict=True):
+            reply = json.loads(line)
+            if 'error' in reply:
+                continue
+            stock = [p for g in reply['grams'] if g['phonemes'] for p in g['phonemes'].split(' # ')]
+            if len(stock) != len(reply['words']):
+                continue
+            for word, span, reading, vector in zip(reply['words'], spans(text, reply['words']), stock, reply['features']):
+                if word in words and span:
+                    out.append(dict(text=text, word=word, span=span, stock=reading))
+                    vectors.append(np.array(vector, 'f2'))
+    return out, vectors
+
+
+def swapped(table, language, sources, command):
+    """Sentences for the senses that name other words standing in the same places ("like": wrote and saw are where read is past): real
+    ones with one of those, and the spelling put in its place. The sense is certain without anyone labelling it."""
+    likes = {v: k for senses in table.values() for k, s in enumerate(senses) for v in s.get('like', [])}
+    pattern = re.compile(r"(?<![\w'’-])(" + '|'.join(map(re.escape, likes)) + r")(?![\w'’-])")
+    found = [(text, m[0]) for text in sample(set(likes), language, sources, 100, []) if len(m := list(pattern.finditer(text))) == 1]
+    out, vectors = [], []
+    for word in (w for w, senses in table.items() if any('like' in s for s in senses)):
+        texts = {text[:m.start()] + word + text[m.end():]: likes[m[0]] for text, m in found if word not in text.lower()}
+        with ProcessPoolExecutor(8) as pool:
+            for rows, features in pool.map(occurrences, [(list(texts)[i::8], {word}, command) for i in range(8)]):
+                out += [dict(row, sense=texts[row['text']], swapped=True) for row in rows]
+                vectors += features
+    return out, vectors
+
+
+def label(table, rows, known, language, server):
+    """Which sense each occurrence has; None where the model changes its mind when the senses are listed the other way round."""
+    def ask(row, order):
+        (a, b), text, word = row['span'], row['text'], row['word']
+        listed = '\n'.join(f"{i + 1}: [{(table[word][k]['readings'] or ['the usual pronunciation'])[0]}] {table[word][k]['gloss']}" for i, k in enumerate(order))
+        prompt = (f'The {NAMES[language]} spelling "{word}" has these pronunciations, depending on its use:\n{listed}\n\n'
+                  f'Which one does the word marked «{word}» have in the sentence below? Reply with its number only.\n\n{text[:a]}«{text[a:b]}»{text[b:]}')
+        body = dict(messages=[dict(role='user', content=prompt)], temperature=0, max_tokens=1, chat_template_kwargs=dict(enable_thinking=False))
+        request = urllib.request.Request(f'{server}/v1/chat/completions', json.dumps(body).encode(), {'Content-Type': 'application/json'})
+        with urllib.request.urlopen(request) as reply:
+            answer = json.load(reply)['choices'][0]['message']['content'].strip()
+        return order[int(answer) - 1] if answer.isdigit() and 0 < int(answer) <= len(order) else None
+
+    def go(row):
+        reading = known.get((row['text'], row['word'], *row['span']))
+        if reading:
+            return next((k for k, s in enumerate(table[row['word']]) if reading in s['readings']), None)
+        order = list(range(len(table[row['word']])))
+        first = ask(row, order)
+        return first if first is not None and first == ask(row, order[::-1]) else None
+
+    with ThreadPoolExecutor(8) as pool:
+        return list(pool.map(go, rows))
+
+
+# --- heads.safetensors
 
 def fit(x, y, classes):
-    """L2-regularized multinomial logistic regression. Fold centering into bias."""
+    """L2-regularized multinomial logistic regression. Folds the centering into the bias."""
     mean = x.mean(0)
     design = np.column_stack([x - mean, np.ones(len(x))])
     expected = np.eye(classes)[y]
@@ -150,122 +146,101 @@ def fit(x, y, classes):
         logp = log_softmax(design @ w.T, axis=1)
         penalty = w.copy()
         penalty[:, -1] = 0
-        gradient = (np.exp(logp) - expected).T @ design + penalty
-        return -(logp * expected).sum() + .5 * (penalty ** 2).sum(), gradient.ravel()
+        return -(logp * expected).sum() + .5 * (penalty ** 2).sum(), ((np.exp(logp) - expected).T @ design + penalty).ravel()
 
-    result = minimize(loss, np.zeros(classes * design.shape[1]), jac=True, method='L-BFGS-B')
-    if not result.success:
-        raise RuntimeError(result.message)
-    w = result.x.reshape(classes, -1)
+    w = minimize(loss, np.zeros(classes * design.shape[1]), jac=True, method='L-BFGS-B').x.reshape(classes, -1)
     return w[:, :-1].astype('f'), (w[:, -1] - w[:, :-1] @ mean).astype('f')
 
 
-def score(labels, baseline, predicted, majority):
-    before, after = labels == baseline, labels == predicted
-    return dict(n=len(labels), baseline=int(before.sum()), corrected=int(after.sum()),
-                constant=int((labels == majority).sum()), wins=int((after & ~before).sum()),
-                losses=int((before & ~after).sum()), overrides=int((baseline != predicted).sum()))
+def fits(reading, sense, senses):
+    """A sense without readings of its own takes any that no other sense claims."""
+    return reading in sense['readings'] if sense['readings'] else not any(reading in s['readings'] for s in senses)
 
 
-def train(rows):
-    split, gold, stock, features = map(np.asarray, zip(*sorted(rows)))
-    tr, dev, test = [split == s for s in ('train', 'dev', 'test')]
-    counts = Counter(gold[tr])
-    labels = np.array([k for k, n in counts.most_common(6) if n >= 5])
-    if len(labels) < 2 or not np.any(gold[tr] != stock[tr]) or dev.sum() < 10:
-        return None, {'reason': 'insufficient evidence'}
-    keep = tr & np.isin(gold, labels)
-    weight, bias = fit(features[keep], (gold[keep, None] == labels).argmax(1), len(labels))
-    probabilities = softmax(features.astype('f') @ weight.T + bias, axis=1)
-    choice = labels[probabilities.argmax(1)]
-    # Fixed confidence floor; do not optimize thresholds on the selection set.
-    threshold = .8
-    pred = np.where(probabilities.max(1) >= threshold, choice, stock)
-    metrics = score(gold[dev], stock[dev], pred[dev], labels[0])
-    wins, losses = metrics['wins'], metrics['losses']
-    p = binomtest(wins, wins + losses, alternative='greater').pvalue if wins else 1.
-    report = {'dev': metrics, 'p': p, 'readings': labels.tolist()}
-    # Require context to add value over always choosing Yap's most frequent
-    # pronunciation. eSpeak fallback alone must not earn the classifier credit.
-    if p > .05 or (choice[dev] == gold[dev]).sum() <= metrics['constant']:
-        report['reason'] = 'failed validation'
-        return None, report
-    report['test'] = score(gold[test], stock[test], pred[test], labels[0])
-    head = dict(phones=labels.tolist(), weight=weight.tolist(), bias=bias.tolist(), threshold=threshold)
-    return head, report
-
-
-def publish(samples, stats, language, out, budget):
-    results = {}
-    heads, total = {}, Counter()
-    parameters = 0
-    # Apply the parameter limit in order of strongest validation evidence.
-    for word in sorted(samples):
-        results[word] = train(samples[word])
-    # Benjamini-Hochberg screening: account for trying many spellings. Treat
-    # heads that failed the context check as p=1. This is a selection heuristic,
-    # not a guarantee on correlated sentences; report a separate test split.
-    ordered = sorted((r['p'] if h else 1., w) for w, (h, r) in results.items())
-    limit = max((i for i, (p, _) in enumerate(ordered, 1) if p <= .05 * i / len(ordered)),
-                default=0)
-    for index, (_, word) in enumerate(ordered):
-        head, report = results[word]
-        if not head:
+def heads(table, rows, features):
+    """Keep a spelling's classifier if it corrects the front end on the fifth of the sentences it did not see, then fit it on all.
+    One sense is enough: a front end can read a word the same wrong way everywhere. Swapped sentences only teach."""
+    groups = defaultdict(list)
+    for i, row in enumerate(rows):
+        if row['sense'] is not None:
+            groups[row['word']].append(i)
+    report, words, weights = {}, [], []
+    for word, members in sorted(groups.items()):
+        present = Counter(rows[i]['sense'] for i in members if 'swapped' not in rows[i])
+        kept = [k for k in range(len(table[word])) if present[k] >= 5]
+        report[word] = dict(n=present.total(), senses=dict(present))
+        members = [i for i in members if rows[i]['sense'] in kept]
+        if not kept:
             continue
-        if index >= limit:
-            report['reason'] = 'multiple testing'
+        x, y = features[members].astype('f'), np.array([kept.index(rows[i]['sense']) for i in members])
+        senses = [table[word][k] for k in kept]
+        ok = np.array([[fits(rows[i]['stock'], s, senses) for s in senses] for i in members])
+        held = np.array(['swapped' not in rows[i] and hashlib.blake2b(rows[i]['text'].lower().encode(), digest_size=2).digest()[0] % 5 == 0 for i in members])
+        before = ok[np.arange(len(y)), y]
+        if len(set(y[~held])) < len(kept):
             continue
-        size = sum(len(row) + 1 for row in head['weight'])
-        if parameters + size > budget:
-            report['reason'] = 'over parameter budget'
-            continue
-        heads[word] = head
-        parameters += size
-        total.update(report['test'])
-    model = json.dumps(dict(language=language, heads=heads), ensure_ascii=False,
-                       separators=(',', ':'), allow_nan=False).encode()
-    # Also report the total over all candidate words, not just accepted ones.
-    all_test = Counter(total)
-    for word, rows in samples.items():
-        if word not in heads:
-            for split, gold, stock, _ in rows:
-                if split == 'test':
-                    all_test.update(n=1, baseline=int(gold == stock), corrected=int(gold == stock))
-    all_test.pop('constant', None)  # no trained majority model for rejected spellings
-    summary = dict(language=language, sentences=dict(stats), spellings=len(samples),
-                   all_candidate_test=dict(all_test),
-                   shipped=list(heads), test=dict(total), parameters=parameters, bytes=len(model))
-    print(json.dumps(summary, ensure_ascii=False))
-    report = dict(summary, words={w: r for w, (_, r) in results.items()})
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.with_suffix('.report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2),
-                                               encoding='utf-8')
-    out.write_bytes(model)
+        weight, bias = fit(x[~held], y[~held], len(kept))
+        after = (x @ weight.T + bias).argmax(1) == y
+        report[word].update(held=int(held.sum()), before=int(before[held].sum()), after=int(after[held].sum()))
+        if after[held].sum() > before[held].sum():
+            weight, bias = fit(x, y, len(kept))
+            words.append(dict(word=word, readings=[s['readings'] for s in senses], bias=bias.tolist()))
+            weights.append(weight)
+            report[word]['shipped'] = True
+    return words, weights, report
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--language', required=True)
-    parser.add_argument('--corpus', type=Path, required=True, help='Yap tts_sentences.jsonl')
-    parser.add_argument('--out', type=Path, required=True, help='Heads JSON for the runtime')
-    parser.add_argument('--strict', action='store_true', help='Reproduce v32 raw-count-only alignment')
-    parser.add_argument('--cap', type=int, default=800, help='Sentence cap per spelling')
-    parser.add_argument('--budget', type=int, default=150000, help='Maximum parameters')
-    parser.add_argument('--voice', type=Path, help='exported voice without heads, for the public front end')
-    parser.add_argument('--frontend', nargs=argparse.REMAINDER,
-                        help='Last argument: a command from {text} rows to pizza_frontend replies; the public front end if missing')
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--language', required=True, choices=NAMES)
+    parser.add_argument('--text', type=Path, nargs='+', required=True, help='sentences: .txt with one per line or .jsonl with "text"')
+    parser.add_argument('--known', type=Path, help='.jsonl of occurrences people have labelled: text, word, span, reading')
+    parser.add_argument('--server', default='http://localhost:8099', help='llama-server with an instruction-tuned model')
+    parser.add_argument('--voice', type=Path, required=True, help='exported voice without heads')
+    parser.add_argument('--out', type=Path, required=True, help='directory')
+    parser.add_argument('--cap', type=int, default=500, help='sentences per spelling')
     args = parser.parse_args()
-    if bool(args.frontend) == bool(args.voice) or args.cap <= 0 or args.budget < 0:
-        parser.error('Need either --voice or --frontend, a positive cap and nonnegative budget')
-    path = Path(__file__).resolve().parents[1] / 'pizza/inventories' / (args.language + '.json')
-    inventory = json.loads(path.read_text(encoding='utf-8'))
-    if inventory['language'] != args.language:
-        parser.error('Inventory language mismatch')
-    rows = mine(args.corpus, set(inventory['phones']), args.cap, tokenizer(args.language, args.strict))
-    if args.voice:
-        from pizza.adapt_public import front
-    samples, stats = extract(rows, args.frontend or front(args.voice), args.language) if rows else ({}, {})
-    publish(samples, stats, args.language, args.out, args.budget)
+    from pizza.adapt_public import front
+    args.out.mkdir(parents=True, exist_ok=True)
+    table = json.loads((ROOT / f'pizza/heteronyms/{args.language}.json').read_text(encoding='utf-8'))
+    known = {(r['text'], r['word'], *r['span']): r['reading'] for r in map(json.loads, args.known.open(encoding='utf-8'))} if args.known else {}
+    found, vectors, labels = (args.out / name for name in ('occurrences.jsonl', 'features.npy', 'labels.json'))
+    if not found.exists():
+        texts = sample(set(table), args.language, args.text, args.cap, [text for text, *_ in known])
+        print(len(texts), 'sentences', flush=True)
+        jobs = [(texts[i::16], set(table), front(args.voice)) for i in range(16)]
+        rows, features = [], []
+        with ProcessPoolExecutor(8) as pool:
+            for out, extra in pool.map(occurrences, jobs):
+                rows += out
+                features += extra
+        # A frequent spelling is also in the sentences picked for the others.
+        counts, kept = Counter(), []
+        for i, row in enumerate(rows):
+            key = (row['text'], row['word'], *row['span'])
+            if key in known or counts[row['word']] < args.cap:
+                counts[row['word']] += key not in known
+                kept.append(i)
+        rows = [rows[i] for i in kept]
+        print(len(rows), 'occurrences', flush=True)
+        np.save(vectors, np.array([features[i] for i in kept]))
+        with found.open('w', encoding='utf-8') as f:
+            f.writelines(json.dumps(row, ensure_ascii=False) + '\n' for row in rows)
+    rows = [json.loads(line) for line in found.open(encoding='utf-8')]
+    if not labels.exists():
+        labels.write_text(json.dumps(label(table, rows, known, args.language, args.server)))
+    for row, sense in zip(rows, json.loads(labels.read_text()), strict=True):
+        row['sense'] = sense
+    features = np.load(vectors)
+    if any('like' in s for senses in table.values() for s in senses):
+        more, extra = swapped(table, args.language, args.text, front(args.voice))
+        rows, features = rows + more, np.concatenate([features, np.array(extra)])
+    words, weights, report = heads(table, rows, features)
+    (args.out / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding='utf-8')
+    total = {k: sum(r.get(k, 0) for r in report.values() if r.get('shipped')) for k in ('held', 'before', 'after')}
+    print(json.dumps(dict(language=args.language, labelled=sum(r['n'] for r in report.values()), shipped=len(words), **total)), flush=True)
+    save_file(dict(heteronyms=np.concatenate(weights)) if words else {}, args.out / 'heads.safetensors',
+              metadata=dict(manifest=json.dumps(dict(language=args.language, words=words), ensure_ascii=False)))
 
 
 if __name__ == '__main__':

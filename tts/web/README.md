@@ -49,7 +49,7 @@ wrangler r2 object put "pizza-voices/$(sha256sum < voice.safetensors | cut -d' '
   --file voice.safetensors --content-type application/octet-stream --cache-control 'public, max-age=31536000, immutable'
 ```
 
-A [notice and the Apache 2.0 license](https://github.com/anchpop/lexide/tree/gh-pages/pizza/v36/voices) cover the BERT inside the English voice; distribute both with it. The web-demo workflow checks that the voices are up and publishes the package under `pizza/v37/`. It preserves the older packages for cached pages.
+A [notice and the Apache 2.0 license](https://github.com/anchpop/lexide/tree/gh-pages/pizza/v36/voices) cover the BERT inside the English voice; distribute both with it. The web-demo workflow checks that the voices are up and publishes the package under `pizza/v38/`. It preserves the older packages for cached pages.
 
 ## Build and test
 

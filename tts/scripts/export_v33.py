@@ -140,10 +140,12 @@ def main():
     weights.update(bert_weights())
     weights.update(renderer_weights(renderer))
     if args.heteronyms:
-        heads = json.loads(args.heteronyms.read_bytes())
-        if heads['language'] != language or not isinstance(heads['heads'], dict):
+        with safe_open(args.heteronyms, framework='pt') as f:
+            heads = json.loads(f.metadata()['manifest'])
+            weights.update({name: f.get_tensor(name) for name in f.keys()})
+        if heads['language'] != language:
             raise ValueError('Expected pronunciation heads for this language')
-        manifest.update(heteronyms=heads, headsSha256=digest(args.heteronyms))
+        manifest.update(heteronyms=heads if heads['words'] else None, headsSha256=digest(args.heteronyms))
     if args.public_encoder:
         public_encoder(args.public_encoder, weights, manifest)
     write(args.out, weights, manifest, args.int8)

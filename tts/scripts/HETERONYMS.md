@@ -1,58 +1,35 @@
-# Distill contextual pronunciations from Yap
+# Which reading of an ambiguous spelling
 
-Use the current **Yap `out/<target>_for_<source>/tts_sentences.jsonl`** for the voice's target language, not just the recorded prompts or an older Lexide sentence dump. The labels are a teacher signal, not ground truth. No manually curated word lists or pronunciation rules enter the fitter.
+The typed-text front ends read one word at a time, so *read*, *tear* or *стоит* come out the same in every sentence. A public voice therefore carries one linear classifier per ambiguous spelling, on the features its own BERT already computes for the sentence (`runtime/src/pizza/heteronyms.rs`). It costs a few hundred bytes a spelling and no measurable time.
 
-The method is the same for every language; one where context never decides a reading simply ships no heads. `pizza/v33_run.py --through public` runs it. On its own, from `tts/`, with NumPy and SciPy (including `scipy.stats.binomtest`):
+`pizza/v33_run.py --through public` does all of this. On its own, from `tts/`:
 
 ```sh
-export OPENBLAS_NUM_THREADS=4 PIZZA_LANGUAGE=eng PIZZA_TINY=$ROOT/data/tiny PYTHONPATH=.:plain ESPEAK=... ESPEAK_DATA_PATH=...
+export PIZZA_LANGUAGE=eng PIZZA_TINY=$ROOT/data/tiny PYTHONPATH=.:plain ESPEAK=... ESPEAK_DATA_PATH=...
 cargo build --manifest-path runtime/Cargo.toml --release --example pizza_frontend
 cargo build --manifest-path frontends/Cargo.toml --release --example pairs
-python scripts/train_heteronyms.py --language eng --corpus "$YAP/out/eng_for_fra/tts_sentences.jsonl" \
-  --voice "$HEADLESS_VOICE" --out "$OUT/heads.json"
-python scripts/eval_heteronyms.py --workers 4 \
-  --corpus "$YAP/out/eng_for_fra/tts_sentences.jsonl" --heads "$OUT/heads.json" \
-  --frontend node scripts/pizza_frontend.mjs "$HEADLESS_VOICE" "$SITE_ESPEAK_DIR" "$OUT/heads.json" --no-features
+llama-server -m gemma-4-26B-A4B-it-UD-Q3_K_M.gguf -ngl 99 --port 8099 --jinja --reasoning-budget 0 -np 8 -c 4096 --swa-full &
+python scripts/train_heteronyms.py --language eng --voice "$HEADLESS_VOICE" --known known-eng.jsonl --out "$OUT/heteronyms" --text sentences.txt ...
 ```
 
-`--frontend` consumes the rest of the command line. For package verification use the final voice in the second command and **omit the heads argument after the eSpeak directory**, so that the runtime actually uses the embedded heads. Keep `--heads` before `--frontend` to identify coverage. Compare the two evaluations. Do not feed a corrected model into mining. Run per language, supplying a matching runtime and voice; this implementation was exercised with English v32, not a multilingual BERT release.
+## The lists
 
-The classifier depends on frozen BERT, not the trainable phoneme encoder. Once speech training is **finished**, adapt the final public encoder on the site's corrected inputs (`corrected`, not `grams`) with Yap-only hints disabled. Use exactly the same heads for export. Refit when changing BERT, quantization, corpus, inventory, or eSpeak. A voice with no admitted heads uses plain eSpeak.
+`pizza/heteronyms/LANG.json` has the spellings and, for each, its senses: a description and the readings that sense can have. Readings are phonemes as the voice reads them. Several readings of one sense are what it becomes next to other words (liaison, voicing, tone sandhi); the front end's stays if it is among them, otherwise the first is used. A sense without readings leaves the front end's.
 
-## Selection and measurement
+List only what the meaning or grammar of the word decides. Hindi, Korean, Thai and Spanish have no list: their variation is regular, or too rare in text to learn.
 
-* Deduplicate by text. Group on the lowercased spoken-word sequence so case and standalone punctuation variants stay together; stable hash into roughly 60/20/20 train/validation/test. If raw spelling and phone-group counts differ, retry with the canonical `pizza.text.tokenize` (clitics, elisions, punctuation). Reject unresolved groups; require the complete runtime spoken word list to agree. This excludes some contractions, numbers, names and compounds. It does not eliminate paraphrases or template overlap.
-* Discover alphabetic spellings with ≥32 training observations and ≥5 of a second phone string, including stress. Deterministically sample up to `--cap` sentences per spelling (800 by default), **including agreements**. Fit only where eSpeak actually disagrees. L2 multinomial logistic regression on 128-dimensional runtime embeddings predicts up to six supported readings. Keep eSpeak below 0.8 confidence.
-* Select only on validation: at least ten occurrences, raw classifier beats the training-majority constant, confidence-gated corrections beat stock on a one-sided paired binomial screen, with Benjamini–Hochberg screening at 0.05 over spellings. This is a conservative selection heuristic, not a statistical guarantee on correlated observations. Cap weights and biases at `--budget` (150,000 by default), strongest evidence first.
-* `heads.report.json` gives sampled per-word evidence, aggregate scores on admitted words and across all sampled candidates, plus parameter/byte counts. The separate evaluation replays **every eligible test sentence**, not just sampled candidates. All scores count exact space-separated phone strings, including stress and alternate realizations, not human judgments, audio accuracy or a guarantee of better speech.
+## Labels
 
-## English v32 int8 check (original strict alignment)
+Occurrences are sampled from `--text`, up to `--cap` a spelling. People's labels come first (`--known`; for English, the 14,443 sentences of Google's [WikipediaHomographData](https://github.com/google-research-datasets/WikipediaHomographData), Apache-2.0). A language model on this machine labels the rest. It is asked twice, with the senses in either order, and an occurrence it answers differently is dropped.
 
-The 537,523-row `eng_for_fra` export from Yap's nine-pack `647e4e1` regeneration contained both readings of *read* (1,162 /iː/ vs 502 /ɛ/ on aligned grams), *wind* (362 /ɪ/ vs 51 /aɪ/), and many others. The older recorded training data isn't uniformly correct: in packed English speech examples, 1,761 of 2,095 unique edge targets with a single matching spelling matched the intended metadata exactly (1,839 ignoring stress). Some differences were incidental variants, others real misses, e.g. *the Brazilian real*.
+On 1,561 of the human-labelled sentences the model above agrees with people 95.3% of the time, and 96.6% on the 97% it answers the same way twice. Classifiers average much of what is left: trained on its labels they get 92.6% of the human-labelled sentences right, trained on people's 94.8%, both in five-fold cross-validation over the same 7,791 sentences. The front end alone gets 63.6%.
 
-From 305 candidate spellings, six heads passed (1,548 parameters, 32,171 bytes compact JSON). On the uncapped test split with the heads embedded, 65,085 of 78,467 eligible sentences aligned and 339 changed. Of 362,425 scored words, 1,019 had a head, 340 were overridden. Overall exact matches rose from 361,451 to 361,779. Results are specific to this corpus and alignment filter.
+Check a new language before trusting it. The model is weak on rare senses, so have a second labeller answer a blind sample balanced over the senses, and relabel the (spelling, sense) groups that disagree by writing the pronunciation out, not a number. In December 2026 that replaced about 1,500 labels in Russian, Mandarin and Japanese (nouns after Russian numerals, 空调, 長い間) and 135 in French, German, Italian and Portuguese. Edit `labels.json` and run the script again.
 
-| Word | Occurrences | Stock matches | Corrected matches | Wins | Losses |
-|---|---:|---:|---:|---:|---:|
-| excuse | 65 | 0 | 64 | 64 | 0 |
-| live | 279 | 235 | 277 | 44 | 2 |
-| lives | 113 | 79 | 112 | 33 | 0 |
-| read | 222 | 179 | 198 | 22 | 3 |
-| use | 171 | 113 | 169 | 56 | 0 |
-| used | 169 | 50 | 164 | 115 | 1 |
+Some senses need no labels. English *read* is past where *wrote* or *saw* could stand, and present where *write* or *see* could, so its senses list such verbs (`like`) and real sentences with one of them, the verb replaced, are added to the training side. The simple past ("I read it last week") is rare among the sampled sentences; these took *read* from 99 to 104 of 113 held-out ones.
 
-The *excuse* result includes an initial vowel difference, not just the final consonant contrast. As a limited template sensitivity check, 114 of the 694 **sampled** test occurrences on these words had a same-length training candidate within one word substitution. Excluding them left 371 vs 562 matches on 580 occurrences.
+## Fitting
 
+L2 multinomial logistic regression, on senses with at least five occurrences. With one such sense it is a constant, which still fixes a word the front end always gets wrong (Russian *уже* and *мою*). A fifth of the sentences, by a hash of the text, is held out. A spelling's classifier ships if it is right more often than the front end there, and is then fitted again on everything. Asking for a statistically clear gain instead threw away real ones: on 2,098 human-labelled sentences of the English spellings that rule left out, the classifiers are right 2,015 times and the front end 1,905. `report.json` has the counts per spelling.
 
-## Canonical recovery
-
-Pass `--strict` to **both** scripts before `--frontend` to reproduce the original raw-count-only v32 alignment above. Default recovery restored 150,062 of 150,767 English rows skipped for raw spelling/group count mismatch before checking eSpeak. It never supplies a guessed label after a failed alignment. Candidate spellings increased from 305 to 345. In the first pass, 269 had insufficient evidence after sampling/alignment, 26 failed validation and four (bow, close, lead, uses) failed the multiple-testing screen. Only 35 of the original 305 candidates overlapped Yap’s 339-spelling dictionary: many mixed phone strings are not heteronyms, and many real contrasts are too rare to train. Do not interpret the number of heads as the number of existing heteronyms.
-
-On v32 int8, the recovered fit retained eight heads (adding *close* and *lead*), 2,064 parameters and 42,805 bytes of compact JSON. Uncapped runtime replay:
-
-| Test eligibility | Aligned sentences | Scored words | Stock matches | Original six | Recovered eight |
-|---|---:|---:|---:|---:|---:|
-| Strict | 65,085 | 362,425 | 361,451 | 361,779 | 361,809 |
-| Canonical | 91,772 | 522,041 | 520,823 | 521,237 | 521,270 |
-
-In the expanded evaluation 16,970 of 108,742 eligible sentences still failed alignment. The eight heads changed 469 occurrences (458 wins and 11 losses vs stock); 1,016 of 1,508 covered occurrences matched before and 1,463 after. Additional rows change both sampling and the fitted classifiers, not the validation gates. These are follow-up checks on overlapping test data, not fresh independent trials. See the [pretraining pronunciation audit](PRONUNCIATION_AUDIT.md) for other languages and the distinction between recorded and text-only training data.
+The classifiers depend on the voice's BERT and its quantization, not on its phoneme encoder. Fit them again after changing BERT or the front end, then adapt the public encoder on what they produce: `adapt_public.py` and the exporter check that both used the same file.

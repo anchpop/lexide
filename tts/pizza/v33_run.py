@@ -161,25 +161,32 @@ def train(args, data, out):
 
 def publish(args, data, out):
     """The voice for typed text: a copy of the shared encoder adapted to the public front end, without yap's hints.
-    Pronunciation heads first learn from yap which reading of an ambiguous spelling the context asks for."""
+    Pronunciation heads first learn which reading of an ambiguous spelling its sentence asks for."""
     if not (args.yap and args.labels):
         raise ValueError("public adaptation requires --yap and --labels")
     parts = [("codec", "codec.pt"), ("student", "student.pt"), ("corrector", "corrector.pt"), ("renderer", "renderer/inference.pt")]
     export = ["scripts/export_v33.py", *(x for name, file in parts for x in ("--" + name, out / file)), "--int8"]
     # The unadapted voice, which reads yap's grams.
-    voice, heads, student = out / "yap-int8.safetensors", out / "heads.json", out / "public-encoder.safetensors"
+    voice, heads, student = out / "yap-int8.safetensors", out / "heteronyms/heads.safetensors", out / "public-encoder.safetensors"
     python(*export, "--out", voice)
-    if not heads.exists():
-        invoke("cargo", "build", "--manifest-path", "runtime/Cargo.toml", "--release", "--example", "pizza_frontend")
-        invoke("cargo", "build", "--manifest-path", "frontends/Cargo.toml", "--release", "--example", "pairs")
-        python("scripts/train_heteronyms.py", "--language", LANGUAGE, "--corpus", args.yap, "--out", heads, "--voice", voice)
+    invoke("cargo", "build", "--manifest-path", "runtime/Cargo.toml", "--release", "--example", "pizza_frontend")
+    invoke("cargo", "build", "--manifest-path", "frontends/Cargo.toml", "--release", "--example", "pairs")
+    headed, reads = [], []
+    # A language without a list has no spellings that context decides.
+    if Path(f"pizza/heteronyms/{LANGUAGE}.json").exists():
+        if not heads.exists():
+            python("scripts/train_heteronyms.py", "--language", LANGUAGE, "--out", heads.parent, "--voice", voice,
+                   *(["--known", args.known] if args.known else []), "--text", args.yap, *args.text)
+        reader = out / "reader-int8.safetensors"
+        headed, reads = ["--heteronyms", heads], ["--heads", heads, "--voice", reader]
+        python(*export, *headed, "--out", reader)
     # The exporter validates the speech, BERT and classifier digests on reuse.
     if not student.exists():
         smoke = ["--steps", 2, "--batch", 4, "--limit", 64, "--held-out", 4] if args.smoke else []
         python("-m", "pizza.adapt_public", "--teacher", out / "codec.pt", "--corpus", args.yap,
                "--validation", args.labels / "validation.jsonl", "--output", student, "--device", args.device,
-               "--heads", heads, "--voice", voice, *smoke)
-    python(*export, "--public-encoder", student, "--heteronyms", heads, "--out", out / "public-int8.safetensors")
+               *reads, *smoke)
+    python(*export, "--public-encoder", student, *headed, "--out", out / "public-int8.safetensors")
 
 
 def main():
@@ -187,6 +194,8 @@ def main():
     p.add_argument("--root", type=Path, required=True)
     for name in ("tiny", "labels", "yap"):
         p.add_argument("--" + name, type=Path)
+    p.add_argument("--known", type=Path, help="ambiguous spellings people have labelled (scripts/train_heteronyms.py)")
+    p.add_argument("--text", type=Path, nargs="*", default=[], help="web text with ambiguous spellings to label, a sentence or two per line")
     p.add_argument("--device", default="cuda")
     p.add_argument("--smoke", action="store_true")
     p.add_argument("--legacy-unfiltered", action="store_true", help="prepare from legacy labels without local filtering")
